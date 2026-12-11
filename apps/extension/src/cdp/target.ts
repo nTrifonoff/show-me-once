@@ -270,6 +270,26 @@ async function layoutViewport(
   throw new StopError("cdp_command_failed", "none", "layout viewport missing");
 }
 
+/** Re-classifies one already resolved element with the same rules used during resolution. */
+export async function describeElement(
+  session: CdpSession,
+  objectId: string,
+): Promise<CandidateInfo> {
+  const list = await callForHandle(session, { objectId }, asList);
+  if (list === undefined)
+    throw new StopError("cdp_command_failed", "none", "element list missing");
+  const [info] = parseCandidates(
+    await callForValue(session, { objectId: list }, describeCandidates),
+  );
+  if (info === undefined)
+    throw new StopError(
+      "cdp_command_failed",
+      "none",
+      "element description missing",
+    );
+  return info;
+}
+
 function parseCandidates(value: unknown): CandidateInfo[] {
   if (!Array.isArray(value))
     throw new StopError(
@@ -344,6 +364,10 @@ function describeCandidates(this: Element[]): CandidateInfo[] {
       sensitive,
     };
   });
+}
+
+function asList(this: Element): Element[] {
+  return [this];
 }
 
 function firstElement(this: Element[]): Element | undefined {

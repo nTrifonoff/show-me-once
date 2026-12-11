@@ -171,6 +171,48 @@ export const scenarios: readonly Scenario[] = [
       },
     ],
   },
+  ...(
+    [
+      [
+        "select-duplicate-label",
+        "North",
+        "a duplicate label stops as ambiguous",
+      ],
+      [
+        "select-disabled-group",
+        "Central",
+        "an option in a disabled optgroup stops",
+      ],
+      ["select-across-disabled-group", "South", "skips a disabled optgroup"],
+    ] as const
+  ).map(([id, optionLabel, description]): Scenario => ({
+    id,
+    description: `Native select: ${description}`,
+    fixtureQuery: "",
+    steps: [
+      {
+        action: "selectOption",
+        target: { selector: "select", name: "Region" },
+        optionLabel,
+      },
+    ],
+  })),
+  {
+    id: "focus-stolen",
+    description: "Page moves focus away after select-all: no text is entered",
+    fixtureQuery: "steal=focus",
+    steps: [
+      { action: "replaceText", target: input("Name"), text: "Ada Lovelace" },
+    ],
+  },
+  {
+    id: "became-sensitive",
+    description: "Field turns into a password after select-all: no text",
+    fixtureQuery: "steal=password",
+    steps: [
+      { action: "replaceText", target: input("Name"), text: "FAKE-pw-2" },
+    ],
+  },
   {
     id: "delayed-target",
     description: "Target appears after 800 ms",

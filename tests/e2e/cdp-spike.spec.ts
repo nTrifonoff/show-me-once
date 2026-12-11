@@ -814,3 +814,95 @@ test("target tab in the background: verified success or typed stop, never a fals
   expect(result.cleanup?.detach).toBe("ok");
   await expectDetached(harness, tabId);
 });
+
+test.describe("review regressions", () => {
+  test("focus stolen after select-all: no text reaches any field", async ({
+    harness,
+  }) => {
+    const { tabId, page } = await harness.open("steal=focus");
+    const result = await harness.run(tabId, "focus-stolen");
+    const events = await fixtureEvents(page);
+    await saveEvidence("focus-stolen", { result, events });
+
+    expect(result.stop).toMatchObject({
+      stepIndex: 0,
+      reason: "focus_lost",
+      dispatch: "dispatched",
+    });
+    // Precondition evidence: the page really moved focus during preparation.
+    expect(
+      events.some((e) => e.type === "focusin" && e.target === "unicode"),
+    ).toBe(true);
+    await expect(page.locator("#unicode")).toHaveValue("");
+    await expect(page.locator("#name")).toHaveValue("Prefilled value");
+    expect(
+      events.filter((e) => e.type === "beforeinput" || e.type === "input"),
+    ).toEqual([]);
+    expect(
+      inputCommands(result).filter((c) => c.startsWith("Input.insertText")),
+    ).toEqual([]);
+    await expectCleanDetach(harness, tabId, result);
+  });
+
+  test("field turns sensitive after select-all: no text is entered", async ({
+    harness,
+  }) => {
+    const { tabId, page } = await harness.open("steal=password");
+    const result = await harness.run(tabId, "became-sensitive");
+    const events = await fixtureEvents(page);
+    await saveEvidence("became-sensitive", { result, events });
+
+    expect(result.stop).toMatchObject({
+      stepIndex: 0,
+      reason: "sensitive_target",
+      dispatch: "dispatched",
+    });
+    expect(await page.locator("#name").getAttribute("type")).toBe("password");
+    await expect(page.locator("#name")).toHaveValue("Prefilled value");
+    expect(
+      events.filter((e) => e.type === "beforeinput" || e.type === "input"),
+    ).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("FAKE-pw-2");
+    await expectCleanDetach(harness, tabId, result);
+  });
+
+  test("native select: duplicate label and disabled optgroup stop; disabled group is skipped", async ({
+    harness,
+  }) => {
+    const { tabId, page } = await harness.open();
+    const duplicate = await harness.run(tabId, "select-duplicate-label");
+    expect(duplicate.stop).toMatchObject({
+      reason: "ambiguous_target",
+      dispatch: "preparatory",
+    });
+    expect(duplicate.stop?.detail).toBe("2 options share the label");
+    expect(inputCommands(duplicate)).toEqual([]);
+
+    const disabledGroup = await harness.run(tabId, "select-disabled-group");
+    expect(disabledGroup.stop).toMatchObject({
+      reason: "target_disabled",
+      dispatch: "preparatory",
+    });
+    expect(inputCommands(disabledGroup)).toEqual([]);
+    await expect(page.locator("#region")).toHaveValue("");
+
+    const across = await harness.run(tabId, "select-across-disabled-group");
+    const events = await fixtureEvents(page);
+    await saveEvidence("select-region", {
+      duplicate,
+      disabledGroup,
+      across,
+      events,
+    });
+    expect(across.status, JSON.stringify(across.stop)).toBe("completed");
+    await expect(page.locator("#region")).toHaveValue("s1");
+    const changes = events.filter(
+      (e) => e.target === "region" && e.type === "change",
+    );
+    expect(changes).toEqual([
+      { type: "change", target: "region", trusted: true },
+      { type: "change", target: "region", trusted: true },
+    ]);
+    await expectCleanDetach(harness, tabId, across);
+  });
+});

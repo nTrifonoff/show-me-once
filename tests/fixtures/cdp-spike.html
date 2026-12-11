@@ -52,7 +52,8 @@
     <p>
       Deterministic page for Milestone 0. Behaviour is selected with query
       parameters: <code>delay</code>, <code>replace</code>, <code>move</code>,
-      <code>freeze</code>, <code>freezeOn</code>, <code>wide</code>.
+      <code>freeze</code>, <code>freezeOn</code>, <code>wide</code>,
+      <code>steal</code>.
     </p>
     <div id="spacer">Spacer: targets below require scrolling.</div>
 
@@ -80,6 +81,16 @@
         <option value="de" disabled>Germany</option>
         <option value="fr">France</option>
         <option value="jp">Japan</option>
+      </select>
+      <label for="region">Region</label>
+      <select id="region">
+        <option value="">Choose</option>
+        <option value="n1">North</option>
+        <optgroup label="Closed" disabled>
+          <option value="c1">Central</option>
+        </optgroup>
+        <option value="s1">South</option>
+        <option value="n2">North</option>
       </select>
     </section>
 
@@ -200,6 +211,15 @@
       document.getElementById("wide-row").hidden = params.get("wide") !== "1";
       document.getElementById("name").addEventListener("input", (event) => {
         document.getElementById("name-echo").textContent = event.target.value;
+      });
+
+      // steal=focus | password: right after select-all in Name (Ctrl/Meta+A keyup), move focus to
+      // Unicode, or turn Name into a password field. Simulates a page changing state mid-preparation.
+      const steal = params.get("steal");
+      document.getElementById("name").addEventListener("keyup", (event) => {
+        if (event.key !== "a" || !(event.ctrlKey || event.metaKey)) return;
+        if (steal === "focus") document.getElementById("unicode").focus();
+        if (steal === "password") event.target.type = "password";
       });
 
       const delay = Number(params.get("delay"));

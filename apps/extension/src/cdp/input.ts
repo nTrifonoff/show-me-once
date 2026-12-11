@@ -12,6 +12,7 @@ import {
   type StopReason,
 } from "./stop.js";
 import {
+  describeElement,
   hitTestContains,
   prepareTarget,
   type Locator,
@@ -141,13 +142,7 @@ export async function replaceText(
         "dispatched",
         "not a text field",
       );
-    if (!(await callForBoolean(ctx.session, target, isFocused))) {
-      throw new StopError(
-        "delivery_not_verified",
-        "dispatched",
-        "target did not receive focus",
-      );
-    }
+    await ensureTypingTarget(ctx, objectId);
     if (length > 0) {
       await keyGesture(ctx, selectAllKey(ctx.platform));
       if (!(await callForBoolean(ctx.session, target, isFullySelected))) {
@@ -160,14 +155,22 @@ export async function replaceText(
     }
     const probe = await installProbe(ctx, objectId, ["beforeinput", "input"]);
     try {
+      // Keyboard input goes to whatever is focused, so focus and sensitivity are re-checked
+      // immediately before each text-changing dispatch. This narrows, but cannot close, the
+      // window in which the page can move focus between the check and the dispatch.
       if (text === "") {
-        if (length > 0)
+        if (length > 0) {
+          await ensureTypingTarget(ctx, objectId);
           await keyGesture(ctx, namedKey("Backspace", "Backspace", 8));
+        }
       } else if (method === "insertText") {
+        await ensureTypingTarget(ctx, objectId);
         await ctx.session.input("Input.insertText", { text });
       } else {
-        for (const character of text)
+        for (const character of text) {
+          await ensureTypingTarget(ctx, objectId);
           await keyGesture(ctx, characterKey(character));
+        }
       }
       await waitUntil(ctx, "effect_not_verified", () =>
         callForBoolean(ctx.session, target, valueEquals, [{ value: text }]),
@@ -232,10 +235,9 @@ export async function selectOption(
   let state: DispatchState = "preparatory";
   try {
     const target = { objectId };
-    const plan = parseSelectPlan(
-      await callForValue(ctx.session, target, planSelectKeys, [
-        { value: optionLabel },
-      ]),
+    const plan = planSelectKeys(
+      parseSelectState(await callForValue(ctx.session, target, describeSelect)),
+      optionLabel,
     );
     if (plan.presses === 0) return { delivery: [], alreadyInState: true };
     await ctx.session.query("DOM.focus", { objectId });
@@ -257,8 +259,8 @@ export async function selectOption(
         state = "dispatched";
       }
       await waitUntil(ctx, "effect_not_verified", () =>
-        callForBoolean(ctx.session, target, selectedLabelEquals, [
-          { value: optionLabel },
+        callForBoolean(ctx.session, target, selectedIndexEquals, [
+          { value: plan.targetIndex },
         ]),
       );
       const delivery = await readProbe(ctx, probe);
@@ -427,6 +429,27 @@ async function removeProbe(ctx: ActionContext, probe: string): Promise<void> {
   });
 }
 
+/** Stops unless the target is still focused (hence connected) and still not sensitive. */
+async function ensureTypingTarget(
+  ctx: ActionContext,
+  objectId: string,
+): Promise<void> {
+  if (!(await callForBoolean(ctx.session, { objectId }, isFocused))) {
+    throw new StopError(
+      "focus_lost",
+      "dispatched",
+      "target is not focused before text input",
+    );
+  }
+  if ((await describeElement(ctx.session, objectId)).sensitive) {
+    throw new StopError(
+      "sensitive_target",
+      "dispatched",
+      "target became sensitive before text input",
+    );
+  }
+}
+
 function requireTrusted(
   delivery: readonly DeliveryRecord[],
   type: string,
@@ -477,34 +500,67 @@ function describe(records: readonly DeliveryRecord[]): string {
         .join(",");
 }
 
-interface SelectPlan {
+export interface SelectState {
+  selectedIndex: number;
+  /** In DOM order; `disabled` includes options inside a disabled optgroup. */
+  options: { label: string; disabled: boolean }[];
+}
+
+export interface SelectPlan {
+  targetIndex: number;
   presses: number;
   key: "ArrowDown" | "ArrowUp";
 }
 
-function parseSelectPlan(value: unknown): SelectPlan {
-  if (value === "unsupported")
+/**
+ * Arrow presses from the current option to the one with `label`, counting only enabled options
+ * (the browser skips disabled ones). Stops rather than choosing when the label is not unique.
+ */
+export function planSelectKeys(state: SelectState, label: string): SelectPlan {
+  const matches = state.options.flatMap((option, index) =>
+    option.label === label ? [index] : [],
+  );
+  const [targetIndex, ...others] = matches;
+  if (targetIndex === undefined)
+    throw new StopError("target_not_found", "none", "option not found");
+  if (others.length > 0)
     throw new StopError(
-      "unsupported_target",
-      "preparatory",
-      "not a single-select",
+      "ambiguous_target",
+      "none",
+      `${String(matches.length)} options share the label`,
     );
-  if (value === "missing")
-    throw new StopError("target_not_found", "preparatory", "option not found");
-  if (value === "disabled")
-    throw new StopError("target_disabled", "preparatory", "option is disabled");
+  if (state.options[targetIndex]?.disabled === true)
+    throw new StopError("target_disabled", "none", "option is disabled");
+  const from = state.selectedIndex;
+  const between =
+    targetIndex > from
+      ? state.options.slice(from + 1, targetIndex + 1)
+      : state.options.slice(targetIndex, from);
+  return {
+    targetIndex,
+    presses: between.filter((option) => !option.disabled).length,
+    key: targetIndex > from ? "ArrowDown" : "ArrowUp",
+  };
+}
+
+function parseSelectState(value: unknown): SelectState {
+  if (value === null)
+    throw new StopError("unsupported_target", "none", "not a single-select");
   if (
     isRecord(value) &&
-    typeof value.presses === "number" &&
-    (value.key === "ArrowDown" || value.key === "ArrowUp")
+    typeof value.selectedIndex === "number" &&
+    Array.isArray(value.options)
   ) {
-    return { presses: value.presses, key: value.key };
+    const options = value.options.filter(
+      (o): o is SelectState["options"][number] =>
+        isRecord(o) &&
+        typeof o.label === "string" &&
+        typeof o.disabled === "boolean",
+    );
+    if (options.length === value.options.length)
+      return { selectedIndex: value.selectedIndex, options };
   }
-  throw new StopError(
-    "cdp_command_failed",
-    "preparatory",
-    "malformed select plan",
-  );
+  throw new StopError("cdp_command_failed", "none", "malformed select state");
 }
 
 // ---- Page functions (run in the isolated world; must be self-contained) ----
@@ -583,27 +639,21 @@ function checkedEquals(this: HTMLInputElement, expected: boolean): boolean {
   return this.checked === expected;
 }
 
-/** Counts enabled options between the current and requested option, in arrow-key order. */
-function planSelectKeys(this: Element, label: string): SelectPlan | string {
+/** `:disabled` also matches options inside a disabled optgroup, unlike `option.disabled`. */
+function describeSelect(this: Element): SelectState | null {
   if (!(this instanceof HTMLSelectElement) || this.multiple || this.size > 1)
-    return "unsupported";
-  const options = Array.from(this.options);
-  const targetIndex = options.findIndex((option) => option.label === label);
-  if (targetIndex < 0) return "missing";
-  if (options[targetIndex]?.disabled === true) return "disabled";
-  const from = this.selectedIndex;
-  const between =
-    targetIndex > from
-      ? options.slice(from + 1, targetIndex + 1)
-      : options.slice(targetIndex, from);
+    return null;
   return {
-    presses: between.filter((option) => !option.disabled).length,
-    key: targetIndex > from ? "ArrowDown" : "ArrowUp",
+    selectedIndex: this.selectedIndex,
+    options: Array.from(this.options, (option) => ({
+      label: option.label,
+      disabled: option.matches(":disabled"),
+    })),
   };
 }
 
-function selectedLabelEquals(this: HTMLSelectElement, label: string): boolean {
-  return this.selectedOptions[0]?.label === label;
+function selectedIndexEquals(this: HTMLSelectElement, index: number): boolean {
+  return this.selectedIndex === index;
 }
 
 function matchesExpectation(

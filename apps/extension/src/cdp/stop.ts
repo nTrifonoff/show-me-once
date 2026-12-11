@@ -11,6 +11,7 @@ export type StopReason =
   | "target_disabled"
   | "sensitive_target"
   | "unsupported_target"
+  | "focus_lost"
   | "target_outside_viewport"
   | "target_obstructed"
   | "target_moving"
