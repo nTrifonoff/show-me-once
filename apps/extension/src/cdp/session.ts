@@ -100,19 +100,24 @@ export async function attachSession(
   };
   transport.onDetach.addListener(onDetach);
 
-  const attached = await bounded(
-    transport.attach(debuggee, protocolVersion),
-    commandTimeoutMs,
-  );
+  const attaching = transport.attach(debuggee, protocolVersion);
+  const attached = await bounded(attaching, commandTimeoutMs);
   if (attached.kind !== "ok") {
     transport.onDetach.removeListener(onDetach);
-    // A timed-out attach may still complete later; detach best-effort so it cannot linger.
-    if (attached.kind === "timeout")
-      void bounded(transport.detach(debuggee), cleanupTimeoutMs);
+    if (attached.kind === "timeout") {
+      // Chrome cannot cancel an attach. Detaching now would race it (and fail as "not attached"),
+      // leaving the late attach orphaned, so detach only once it actually completes. Nothing awaits
+      // this chain, so its outcome is reported as not observed; a late attach failure needs no cleanup.
+      void attaching
+        .then(() => transport.detach(debuggee))
+        .catch(() => undefined);
+    }
     throw new StopError(
       "attach_failed",
       "none",
-      attached.kind === "failed" ? attached.message : "attach timed out",
+      attached.kind === "failed"
+        ? attached.message
+        : "attach timed out; a late attach is detached when it completes (outcome not observed)",
     );
   }
 

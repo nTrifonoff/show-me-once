@@ -176,6 +176,60 @@ describe("attachSession", () => {
     });
   });
 
+  it("detaches a timed-out attach only after it completes late, without waiting for it", async () => {
+    const fake = fakeTransport();
+    let completeAttach: (() => void) | undefined;
+    fake.transport.attach = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          completeAttach = resolve;
+        }),
+    );
+    const attaching = expect(
+      attachSession(1, new AbortController().signal, {
+        ...options,
+        transport: fake.transport,
+      }),
+    ).rejects.toMatchObject({
+      reason: "attach_failed",
+      detail: expect.stringContaining("attach timed out") as unknown,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await attaching;
+    // Not detached while the attach is still pending: that detach would fail and orphan the session.
+    expect(fake.detach).not.toHaveBeenCalled();
+    expect(fake.listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    completeAttach?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not detach when a timed-out attach later fails", async () => {
+    const fake = fakeTransport();
+    let failAttach: (() => void) | undefined;
+    fake.transport.attach = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failAttach = () => {
+            reject(new Error("Another debugger is already attached"));
+          };
+        }),
+    );
+    const attaching = expect(
+      attachSession(1, new AbortController().signal, {
+        ...options,
+        transport: fake.transport,
+      }),
+    ).rejects.toMatchObject({ reason: "attach_failed" });
+    await vi.advanceTimersByTimeAsync(1000);
+    await attaching;
+    failAttach?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.detach).not.toHaveBeenCalled();
+  });
+
   it("removes its detach listener when attach fails", async () => {
     const fake = fakeTransport();
     fake.transport.attach = vi.fn(() =>
