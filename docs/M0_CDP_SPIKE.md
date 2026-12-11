@@ -1,6 +1,6 @@
 # M0 — CDP input spike: findings
 
-Status: automated validation complete in Playwright's bundled Chromium 159.0.8154.6 (headless, Windows 10).
+Status: automated validation in Playwright's bundled Chromium 159.0.8154.6 (headless) and user-performed manual validation in installed Chrome 158, both on Windows 10. The changed paths were re-checked manually after the review fixes (see [Review follow-ups](#review-follow-ups-after-manual-validation)).
 **Installed-Chrome (158) validation:** every scenario in the manual table and manual checks 6–12 matched their expected results, including the cancel-during-press counters (Freezes 1, Count 0) and the post-run Status probe (user-run, 2026-12-11).
 
 ## What was tested
@@ -87,8 +87,9 @@ is the character with no `code`/`keyCode` for non-ASCII — unlike a real keyboa
 - **Primary (implemented):** `DOM.focus` (no popup) then trusted `ArrowDown`/`ArrowUp` key gestures; the browser applies
   the selection. Observed per press: `keydown → input → change → keyup`, all trusted; no mouse events. Disabled options
   are skipped by the browser and by the press-count plan; selecting a disabled option stops with `target_disabled`.
-  Value is verified after; never assigned. **Platform caveat:** on macOS arrow keys on a closed select open the popup —
-  not tested (Windows only).
+  Duplicate option labels stop as `ambiguous_target`; options inside a disabled `<optgroup>` count as disabled (see
+  review follow-ups). Value is verified after; never assigned. **Platform caveat:** verified on Windows only. Linux and
+  macOS are not verified; on macOS arrow keys on a closed select are expected to open the popup.
 - **Experiment (script, not product code):** trusted mouse click opening the popup, then `ArrowDown` + `Enter` via CDP,
   also reached the right value in headless Chromium, with page events
   `pointerdown, mousedown, focusin, pointerup, mouseup, click, input, change, click, keyup` (no keydown reaches the
@@ -126,7 +127,7 @@ open on the target tab, `click-increment` completed with Count 1 on a freshly lo
 
 ## Acceptance criteria
 
-Automated = Playwright/Vitest in bundled Chromium. Manual = installed Chrome, pending.
+Automated = Playwright/Vitest in bundled Chromium 159. Manual = installed Chrome 158, performed by the user on 2026-12-11 (before the review follow-ups).
 
 | # | Criterion | Automated | Manual |
 | --- | --- | --- | --- |
@@ -134,9 +135,9 @@ Automated = Playwright/Vitest in bundled Chromium. Manual = installed Chrome, pe
 | 2 | Resolve, scroll into view, viewport coordinates | PASS (vertical, horizontal, nested) | PASS (user: `click-increment`, `click-nested`, `click-far-right` at 100 %, 150 % and 67 % zoom) |
 | 3 | Browser-level mouse click | PASS | PASS (user: `click-increment`, Count 1, 5 trusted on-target events) |
 | 4 | Trusted delivery on target + independent effect | PASS | PASS (user: delivery probe and fixture log trusted; counter/echo updated) |
-| 5 | Text replacement, verified value (incl. empty) | PASS | PASS (user: `replace-text`, `clear-text`) |
+| 5 | Text replacement, verified value (incl. empty) | PASS (incl. focus stolen or field turning sensitive mid-preparation: no text entered) | PASS (user: `replace-text`, `clear-text`; re-run after review fixes together with `focus-stolen` and `became-sensitive`) |
 | 6 | insertText vs dispatchKeyEvent matrix | PASS (both exact for all samples) | PASS for the two sampled cells (user: `unicode-nonBmp-insertText`, `unicode-accented-keyEvents`) |
-| 7 | Checkbox and native select | PASS (select: closed-select keyboard, Windows only) | PASS (user: `checkbox-toggle`, `checkbox-already`, `select-option`, `select-disabled-option`); no popup opened — the closed select changed in place per arrow press (Choose → France, skipping disabled Germany → Bulgaria) |
+| 7 | Checkbox and native select | PASS (select: closed-select keyboard, Windows only; duplicate labels and disabled optgroups stop) | PASS (user, re-run after review fixes, plus `select-duplicate-label`, `select-disabled-group`, `select-across-disabled-group`: `checkbox-toggle`, `checkbox-already`, `select-option`, `select-disabled-option`); no popup opened — the closed select changed in place per arrow press (Choose → France, skipping disabled Germany → Bulgaria) |
 | 8 | Delayed target | PASS | PASS (user: `delayed-target`) |
 | 9 | Replacement between resolution and dispatch | PASS (hover replacement re-resolved; press replacement detected) | PASS (user: `replace-hover-once`, `replace-hover-always`, `replace-on-press`, each on a freshly loaded fixture) |
 | 10 | Continuously moving target | PASS (3/3 repeated runs, no input sent) | PASS (user: `moving-target`) |
@@ -196,6 +197,35 @@ Manual-only checks:
 
 Record for each: scenario, Chrome version, pass/fail, and the result JSON for any failure.
 
+## Review follow-ups (after manual validation)
+
+An independent source review found three defects. Each one is fixed and covered by a regression test that was run
+against the unfixed code first and failed there. These changes postdate the manual Chrome 158 run, so the changed
+paths (`replaceText`, `selectOption`) were re-checked manually afterwards: after rebuilding and reloading the extension, the user
+confirmed `replace-text`, `clear-text`, `select-option`, `focus-stolen`, `became-sensitive` and the three Region-select
+scenarios behaved as expected in Chrome 158 (2026-12-11). The attach-timeout path cannot be produced manually and is
+covered by unit tests only.
+
+| Finding | Unfixed behaviour (observed) | Fix | Regression test |
+| --- | --- | --- | --- |
+| Late debugger attach | On an attach timeout, `detach` was sent while `attach` was still pending (it would fail as "not attached"), so a late attach stayed orphaned | Detach is chained to the attach promise: sent only if the late attach succeeds; caller is not blocked; stop detail says the outcome is not observed | `session.test.ts`: late success → detached once; late failure → no detach |
+| Focus safety in `replaceText` | Page moved focus to another field after select-all: text was **inserted into the other field**. Field turned into a password after select-all: text was **typed into it** and the run reported `completed` | Focus and sensitivity are re-checked (same classifier as resolution) after the click, immediately before Backspace/insertText, and before every character in key-event mode; new stop reason `focus_lost` | e2e `focus-stolen` → `focus_lost`, no input event anywhere; `became-sensitive` → `sensitive_target`, no input event |
+| Native-select ambiguity | Duplicate option labels silently resolved to the first; options inside a disabled `<optgroup>` were treated as enabled | Pure `planSelectKeys` refuses duplicate labels (`ambiguous_target`); the page reports `option.matches(":disabled")`; success is verified by selected index | `input.test.ts` (5 cases); e2e Region select: duplicate, disabled optgroup, and selection across the disabled group |
+
+The re-checks narrow but do not eliminate the race: the page can still move focus between the last check and the
+dispatch. Delivery and value verification after dispatch remain the backstop.
+
+## Deferred production requirements
+
+Out of scope for M0; to be implemented in later milestones:
+
+- Production clicks need meaningful application-effect verification. A trusted event reaching the target is not
+  enough on its own.
+- Verification locators must never silently pick the first of several matches.
+- Raw exception messages must be sanitized before crossing persistent storage, export or MCP boundaries.
+- Sensitive-field detection and screenshot security need a dedicated production implementation. The M0 heuristic
+  (type, autocomplete, id/name patterns) is not sufficient.
+
 ## Limitations
 
 - Spike locator (`selector` + exact accessible-ish name) only; the production semantic locator is M1 work.
@@ -207,7 +237,7 @@ Record for each: scenario, Chrome version, pass/fail, and the result JSON for an
 - Sensitive-field detection is heuristic (type, autocomplete, id/name patterns).
 - CDP input is trusted at the DOM level (`isTrusted: true`) but is detectable (debugger infobar, timing, absent
   hardware characteristics). No undetectability is claimed.
-- Windows only; macOS keyboard/select behaviour untested.
+- Windows only: Linux and macOS keyboard and native-select behaviour is not verified.
 - **Brave (Chromium 159.0.8154.59) — unexplained failure:** `replace-text` stopped with `target_not_found` (safe: no input sent) in the user's Brave, while the same CDP lookup run directly against the Brave binary (headless, no extension) found the field and label exactly as Chrome does. Root cause not identified; Brave is not a target browser for M0.
 
 ## Recommendations (evidence-based)
@@ -216,8 +246,8 @@ Record for each: scenario, Chrome version, pass/fail, and the result JSON for an
    resolution, hit-testing, input or verification. Content scripts remain relevant for **recording**.
 2. Keep the session wrapper's semantics as the production contract: refusal after cancel, gesture completion reported
    as `in_flight_unknown`, no retry after dispatch, bounded best-effort cleanup, parameter-free command log.
-3. Use `Input.insertText` for text; closed-select keyboard selection on Windows/Linux, with a macOS-specific path to be
-   validated.
+3. Use `Input.insertText` for text, and closed-select keyboard selection (verified on Windows only; Linux and macOS need
+   their own validation, macOS likely a different path).
 4. A side panel (as ARCHITECTURE proposes) remains the preferred UI, but is not required for correctness: in installed
    Chrome 158 a run completed with the target as a background tab (one scenario; broader coverage is M1 work).
 5. Treat the coordinate-space split as a tested invariant (regression tests are in place).
