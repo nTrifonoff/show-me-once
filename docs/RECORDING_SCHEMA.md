@@ -1,0 +1,6 @@
+# Data contract — draft, refine with evidence
+Use versioned discriminated JSON envelopes (recording/run). Stable IDs, ordered steps, timestamps, safe start URL, input definitions (ID, label, type string; no recorded values). Fill steps reference input IDs; fixed actions carry only safe necessary data. Preserve repeated edits as distinct steps when needed.
+Locator: tag/role, safe accessible name/label, stable attributes, ancestor context, frame scope; omit sensitive text and volatile identifiers. No persisted coordinate-only targeting.
+Step: ID, action union (fill/click/select/check/key as supported), locator, explicit verification descriptor, sanitized screenshot and target rectangle or explicit omission reason. Screenshots embedded in export as bounded raster assets; no external URLs.
+Run: recording snapshot or equivalent self-contained timeline, per-step outcome, safe timestamps, sanitized evidence, terminal status and typed reason. No supplied input values in persisted run or agent result.
+Bridge: version, request ID, message kind, validated payload; correlate responses, reject duplicate execution requests, bound message sizes. Exact Zod schemas evolve during implementation; migration/rejection of unknown versions explicit.
