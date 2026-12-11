@@ -24,6 +24,10 @@ import {
   type Diagnostic,
   type VisibilitySnapshot,
 } from "./diagnostics.js";
+import {
+  createAgentAuthorization,
+  type TabChange,
+} from "./agent-authorization.js";
 import { createRunGate } from "./run-gate.js";
 import {
   parseRequest,
@@ -50,59 +54,81 @@ const fixtureOrigin = "http://127.0.0.1:4178";
 const fixturePath = "/cdp-spike.html";
 const agentTabKey = "agentTabId";
 
+const isFixtureUrl = (value: string): boolean => {
+  const url = new URL(value);
+  return url.origin === fixtureOrigin && url.pathname === fixturePath;
+};
+
 /** Requires the host permission for the fixture origin; for any other page the URL is not visible. */
 async function isFixturePage(tabId: number): Promise<boolean> {
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (tab.url === undefined) return false;
-    const url = new URL(tab.url);
-    return url.origin === fixtureOrigin && url.pathname === fixturePath;
+    return tab.url !== undefined && isFixtureUrl(tab.url);
   } catch {
     return false;
   }
 }
 
-async function authorizedTab(): Promise<number | undefined> {
-  const stored = await chrome.storage.session.get(agentTabKey);
-  const value = stored[agentTabKey];
-  return typeof value === "number" ? value : undefined;
-}
+const revocationEvents: Record<TabChange, AuthorizationEvent> = {
+  loading: "revoked_loading",
+  url_changed: "revoked_url_changed",
+  removed: "revoked_tab_removed",
+};
 
-async function revokeAgentTab(
-  event: AuthorizationEvent,
-  tabId: number | undefined,
-): Promise<void> {
-  await chrome.storage.session.remove(agentTabKey);
-  if (gate.active()?.source === "agent") gate.abort();
-  recordAuthorization(event, tabId);
-}
+const authorization = createAgentAuthorization({
+  store: {
+    load: async () => {
+      const stored = await chrome.storage.session.get(agentTabKey);
+      const value = stored[agentTabKey];
+      return typeof value === "number" ? value : undefined;
+    },
+    save: (tabId) => chrome.storage.session.set({ [agentTabKey]: tabId }),
+    clear: () => chrome.storage.session.remove(agentTabKey),
+  },
+  getTab: async (tabId) => {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      return { url: tab.url, status: tab.status };
+    } catch {
+      return undefined;
+    }
+  },
+  isExpectedPage: isFixtureUrl,
+  onRevokedByChange: (tabId, change) => {
+    recordAuthorization(revocationEvents[change], tabId);
+  },
+});
+
+const abortAgentRun = (tabId?: number): void => {
+  const active = gate.active();
+  if (
+    active?.source === "agent" &&
+    (tabId === undefined || active.tabId === tabId)
+  )
+    gate.abort();
+};
 
 // Navigation (including same-document URL changes such as pushState) or closing revokes the
 // authorization and stops an agent run on that tab. DOM changes without a URL change are not seen.
+// Both listeners call into the authorization synchronously (see agent-authorization.ts).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status !== "loading" && changeInfo.url === undefined) return;
-  void authorizedTab().then((authorized) => {
-    if (authorized === tabId)
-      return revokeAgentTab(
-        changeInfo.url === undefined
-          ? "revoked_loading"
-          : "revoked_url_changed",
-        tabId,
-      );
-  });
+  abortAgentRun(tabId);
+  void authorization.tabChanged(
+    tabId,
+    changeInfo.url === undefined ? "loading" : "url_changed",
+  );
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
-  void authorizedTab().then((authorized) => {
-    if (authorized === tabId)
-      return revokeAgentTab("revoked_tab_removed", tabId);
-  });
+  abortAgentRun(tabId);
+  void authorization.tabChanged(tabId, "removed");
 });
 
 async function executeAgentRun(
   text: string,
   signal: AbortSignal,
 ): Promise<ExecutionOutcome> {
-  const tabId = await authorizedTab();
+  const tabId = await authorization.current();
   if (tabId === undefined) {
     recordAuthorization("agent_run_rejected_no_target_tab", undefined);
     return { kind: "rejected", reason: "no_target_tab" };
@@ -111,7 +137,8 @@ async function executeAgentRun(
   const visibilityBefore = await visibility(tabId);
   // Checked immediately before execution; never retargeted.
   if (!(await isFixturePage(tabId))) {
-    await revokeAgentTab("revoked_page_mismatch_before_run", tabId);
+    if ((await authorization.revoke(tabId)) !== undefined)
+      recordAuthorization("revoked_page_mismatch_before_run", tabId);
     return { kind: "rejected", reason: "target_page_mismatch" };
   }
   const startedAt = new Date();
@@ -339,21 +366,26 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
         running: gate.active() !== undefined,
         extensionAttached: await isExtensionAttached(request.tabId),
       };
-    case "authorize_agent_tab":
-      if (!(await isFixturePage(request.tabId))) {
-        recordAuthorization("refused_page_mismatch", request.tabId);
-        return {
-          kind: "agent_tab",
-          authorized: false,
-          reason: "target_page_mismatch",
-        };
+    case "authorize_agent_tab": {
+      const outcome = await authorization.authorize(request.tabId);
+      if (!outcome.authorized) {
+        recordAuthorization(
+          outcome.reason === "target_changed"
+            ? "refused_target_changed"
+            : "refused_page_mismatch",
+          request.tabId,
+        );
+        return { kind: "agent_tab", authorized: false, reason: outcome.reason };
       }
-      await chrome.storage.session.set({ [agentTabKey]: request.tabId });
       recordAuthorization("granted", request.tabId);
       return { kind: "agent_tab", authorized: true };
-    case "revoke_agent_tab":
-      await revokeAgentTab("revoked_by_user", await authorizedTab());
+    }
+    case "revoke_agent_tab": {
+      abortAgentRun();
+      const revoked = await authorization.revoke();
+      recordAuthorization("revoked_by_user", revoked);
       return { kind: "agent_tab", authorized: false };
+    }
   }
 }
 

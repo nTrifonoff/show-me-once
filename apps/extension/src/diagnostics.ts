@@ -61,6 +61,7 @@ export interface RunDiagnostic {
 export type AuthorizationEvent =
   | "granted"
   | "refused_page_mismatch"
+  | "refused_target_changed"
   | "revoked_loading"
   | "revoked_url_changed"
   | "revoked_tab_removed"

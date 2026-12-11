@@ -21,7 +21,7 @@ export type SpikeResponse =
   | {
       kind: "agent_tab";
       authorized: boolean;
-      reason?: "target_page_mismatch";
+      reason?: "target_page_mismatch" | "target_changed";
     };
 
 export function parseRequest(message: unknown): SpikeRequest | undefined {
