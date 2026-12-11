@@ -53,7 +53,7 @@
       Deterministic page for Milestone 0. Behaviour is selected with query
       parameters: <code>delay</code>, <code>replace</code>, <code>move</code>,
       <code>freeze</code>, <code>freezeOn</code>, <code>wide</code>,
-      <code>steal</code>.
+      <code>steal</code>, <code>nameDelay</code>.
     </p>
     <div id="spacer">Spacer: targets below require scrolling.</div>
 
@@ -221,6 +221,16 @@
         if (steal === "focus") document.getElementById("unicode").focus();
         if (steal === "password") event.target.type = "password";
       });
+
+      // nameDelay=ms: the Name field is disabled until then (long-running agent run, M0b).
+      const nameDelay = Number(params.get("nameDelay"));
+      if (nameDelay > 0) {
+        const name = document.getElementById("name");
+        name.disabled = true;
+        setTimeout(() => {
+          name.disabled = false;
+        }, nameDelay);
+      }
 
       const delay = Number(params.get("delay"));
       if (delay > 0) {

@@ -15,6 +15,11 @@ export default defineConfig(
     },
   },
   {
+    // stdout carries MCP protocol messages only; diagnostics go to stderr (console.error).
+    files: ["apps/mcp-server/src/**/*.ts"],
+    rules: { "no-console": ["error", { allow: ["error"] }] },
+  },
+  {
     files: ["**/*.js", "**/*.mjs"],
     extends: [tseslint.configs.disableTypeChecked],
   },

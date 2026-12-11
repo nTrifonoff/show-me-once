@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Show Me Once (M0 CDP spike)",
+  "name": "Show Me Once (M0b bridge spike)",
   "version": "0.1.0",
-  "description": "Milestone 0 technical spike: browser-level input through chrome.debugger.",
+  "description": "Technical spike: browser-level input through chrome.debugger, driven by a local MCP server.",
   "minimum_chrome_version": "125",
-  "permissions": ["debugger"],
+  "permissions": ["debugger", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1:4178/*"],
   "action": { "default_title": "Show Me Once spike: drive this tab" },
   "background": { "service_worker": "background.js", "type": "module" }
 }

@@ -26,6 +26,16 @@ const clickStep = (name: string, counter?: string): Step =>
       };
 const short = { stepTimeoutMs: 1500 };
 
+/** Replace the Name field and verify the page echoes it. Shared by the replace-text scenario and the M0b agent tool. */
+export const fillNameSteps = (text: string): Step[] => [
+  {
+    action: "replaceText",
+    target: input("Name"),
+    text,
+    expect: { selector: "#name-echo", property: "textContent", equals: text },
+  },
+];
+
 /** Unicode comparison inputs. Values are fake test strings. */
 export const unicodeSamples: Record<string, string> = {
   ascii: "Hello World 123",
@@ -86,18 +96,7 @@ export const scenarios: readonly Scenario[] = [
     id: "replace-text",
     description: "Replace a prefilled value via Input.insertText",
     fixtureQuery: "",
-    steps: [
-      {
-        action: "replaceText",
-        target: input("Name"),
-        text: "Ada Lovelace",
-        expect: {
-          selector: "#name-echo",
-          property: "textContent",
-          equals: "Ada Lovelace",
-        },
-      },
-    ],
+    steps: fillNameSteps("Ada Lovelace"),
   },
   {
     id: "clear-text",
