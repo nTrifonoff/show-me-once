@@ -36,6 +36,7 @@ describe("agent result allowlist", () => {
           kind: "input",
           outcome: "ok",
           ms: 1,
+          startMs: 3,
         },
       ],
       cleanup: {

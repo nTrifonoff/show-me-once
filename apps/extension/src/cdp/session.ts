@@ -42,6 +42,8 @@ export interface CommandLogEntry {
   kind: CommandKind;
   outcome: CommandOutcome;
   ms: number;
+  /** When the command was sent, in ms since the attach started (timing evidence only). */
+  startMs: number;
 }
 
 export type CleanupOutcome = "ok" | "failed" | "timeout" | "skipped_detached";
@@ -86,6 +88,7 @@ export async function attachSession(
   const debuggee: chrome.debugger.Debuggee = { tabId };
   const objectGroup = `show-me-once-${crypto.randomUUID()}`;
   const commandLog: CommandLogEntry[] = [];
+  const sessionStartedAt = Date.now();
   const pendingDetachWaiters = new Set<(reason: string) => void>();
   let detachReason: string | undefined;
   let closed = false;
@@ -126,11 +129,17 @@ export async function attachSession(
     method: string,
     params?: object,
   ): Promise<unknown> {
-    const entry: CommandLogEntry = { method, kind, outcome: "pending", ms: 0 };
+    const startedAt = Date.now();
+    const entry: CommandLogEntry = {
+      method,
+      kind,
+      outcome: "pending",
+      ms: 0,
+      startMs: startedAt - sessionStartedAt,
+    };
     const label = inputLabel(method, params);
     if (label !== undefined) entry.label = label;
     commandLog.push(entry);
-    const startedAt = Date.now();
     const sendsInput = kind === "input" || kind === "gesture-end";
     const refusedByCancel = kind === "query" || kind === "input";
 

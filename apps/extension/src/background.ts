@@ -10,7 +10,20 @@ import {
   toAgentResult,
   type ExecutionOutcome,
 } from "./bridge/protocol.js";
-import { defaultRunOptions, runSteps, type RunOptions } from "./cdp/run.js";
+import {
+  defaultRunOptions,
+  runSteps,
+  type RunOptions,
+  type RunResult,
+} from "./cdp/run.js";
+import {
+  appendDiagnostic,
+  describeRun,
+  summarizeRun,
+  type AuthorizationEvent,
+  type Diagnostic,
+  type VisibilitySnapshot,
+} from "./diagnostics.js";
 import { createRunGate } from "./run-gate.js";
 import {
   parseRequest,
@@ -55,9 +68,13 @@ async function authorizedTab(): Promise<number | undefined> {
   return typeof value === "number" ? value : undefined;
 }
 
-async function revokeAgentTab(): Promise<void> {
+async function revokeAgentTab(
+  event: AuthorizationEvent,
+  tabId: number | undefined,
+): Promise<void> {
   await chrome.storage.session.remove(agentTabKey);
   if (gate.active()?.source === "agent") gate.abort();
+  recordAuthorization(event, tabId);
 }
 
 // Navigation (including same-document URL changes such as pushState) or closing revokes the
@@ -65,12 +82,19 @@ async function revokeAgentTab(): Promise<void> {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status !== "loading" && changeInfo.url === undefined) return;
   void authorizedTab().then((authorized) => {
-    if (authorized === tabId) return revokeAgentTab();
+    if (authorized === tabId)
+      return revokeAgentTab(
+        changeInfo.url === undefined
+          ? "revoked_loading"
+          : "revoked_url_changed",
+        tabId,
+      );
   });
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   void authorizedTab().then((authorized) => {
-    if (authorized === tabId) return revokeAgentTab();
+    if (authorized === tabId)
+      return revokeAgentTab("revoked_tab_removed", tabId);
   });
 });
 
@@ -79,21 +103,109 @@ async function executeAgentRun(
   signal: AbortSignal,
 ): Promise<ExecutionOutcome> {
   const tabId = await authorizedTab();
-  if (tabId === undefined) return { kind: "rejected", reason: "no_target_tab" };
+  if (tabId === undefined) {
+    recordAuthorization("agent_run_rejected_no_target_tab", undefined);
+    return { kind: "rejected", reason: "no_target_tab" };
+  }
+  // Taken before the page check, so it does not widen the window between that check and the attach.
+  const visibilityBefore = await visibility(tabId);
   // Checked immediately before execution; never retargeted.
   if (!(await isFixturePage(tabId))) {
-    await revokeAgentTab();
+    await revokeAgentTab("revoked_page_mismatch_before_run", tabId);
     return { kind: "rejected", reason: "target_page_mismatch" };
   }
+  const startedAt = new Date();
   const result = await gate.run(
     { tabId, source: "agent" },
     (runSignal) =>
       runSteps(tabId, fillNameSteps(text), runSignal, agentRunOptions),
     signal,
   );
-  return result === undefined
-    ? { kind: "rejected", reason: "busy" }
-    : { kind: "run", result: toAgentResult(result) };
+  if (result === undefined) return { kind: "rejected", reason: "busy" };
+  recordRun(result, "agent", tabId, startedAt, visibilityBefore);
+  return { kind: "run", result: toAgentResult(result) };
+}
+
+// --- Local diagnostics (sanitized; never sent to the agent or the MCP server) ---
+
+const diagnosticsKey = "diagnostics";
+let diagnosticWrites: Promise<void> = Promise.resolve();
+let previousRunEndedAt: number | undefined;
+
+/** Best-effort, serialized, never awaited by execution. */
+function recordDiagnostic(diagnostic: () => Promise<Diagnostic>): void {
+  diagnosticWrites = diagnosticWrites
+    .then(async () => {
+      const entry = await diagnostic();
+      const stored = await chrome.storage.session.get(diagnosticsKey);
+      await chrome.storage.session.set({
+        [diagnosticsKey]: appendDiagnostic(stored[diagnosticsKey], entry),
+      });
+    })
+    .catch(() => {
+      console.warn("[show-me-once diag] could not record a diagnostic");
+    });
+}
+
+function recordAuthorization(
+  event: AuthorizationEvent,
+  tabId: number | undefined,
+): void {
+  const at = new Date().toISOString();
+  console.info(
+    `[show-me-once diag] authorization ${event}${tabId === undefined ? "" : ` tab=${String(tabId)}`}`,
+  );
+  recordDiagnostic(() =>
+    Promise.resolve(
+      tabId === undefined
+        ? { type: "authorization", at, event }
+        : { type: "authorization", at, tabId, event },
+    ),
+  );
+}
+
+function recordRun(
+  result: RunResult,
+  source: "page" | "agent",
+  tabId: number,
+  startedAt: Date,
+  visibilityBefore: VisibilitySnapshot | undefined,
+): void {
+  const sincePreviousRunMs =
+    previousRunEndedAt === undefined
+      ? undefined
+      : startedAt.getTime() - previousRunEndedAt;
+  previousRunEndedAt = Date.now();
+  recordDiagnostic(async () => {
+    const visibilityAfter = await visibility(tabId);
+    const diagnostic = summarizeRun(result, {
+      source,
+      tabId,
+      at: startedAt,
+      ...(sincePreviousRunMs === undefined ? {} : { sincePreviousRunMs }),
+      ...(visibilityBefore === undefined ? {} : { visibilityBefore }),
+      ...(visibilityAfter === undefined ? {} : { visibilityAfter }),
+    });
+    console.info(`[show-me-once diag] ${describeRun(diagnostic)}`);
+    return diagnostic;
+  });
+}
+
+/** Browser-level state only (no page data, no debugger); undefined when the tab or window is gone. */
+async function visibility(
+  tabId: number,
+): Promise<VisibilitySnapshot | undefined> {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const browserWindow = await chrome.windows.get(tab.windowId);
+    return {
+      tabActive: tab.active,
+      windowFocused: browserWindow.focused,
+      windowState: browserWindow.state ?? "unknown",
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 // --- Bridge connection (M0b) ---
@@ -207,14 +319,16 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
         ...scenario.options,
         platform,
       };
+      const visibilityBefore = await visibility(request.tabId);
+      const startedAt = new Date();
       const result = await gate.run(
         { tabId: request.tabId, source: "page" },
         (runSignal) =>
           runSteps(request.tabId, scenario.steps, runSignal, options),
       );
-      return result === undefined
-        ? { kind: "rejected", reason: "busy" }
-        : { kind: "run_result", result };
+      if (result === undefined) return { kind: "rejected", reason: "busy" };
+      recordRun(result, "page", request.tabId, startedAt, visibilityBefore);
+      return { kind: "run_result", result };
     }
     case "cancel": {
       return { kind: "cancel_ack", hadActiveRun: gate.abort() };
@@ -226,16 +340,19 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
         extensionAttached: await isExtensionAttached(request.tabId),
       };
     case "authorize_agent_tab":
-      if (!(await isFixturePage(request.tabId)))
+      if (!(await isFixturePage(request.tabId))) {
+        recordAuthorization("refused_page_mismatch", request.tabId);
         return {
           kind: "agent_tab",
           authorized: false,
           reason: "target_page_mismatch",
         };
+      }
       await chrome.storage.session.set({ [agentTabKey]: request.tabId });
+      recordAuthorization("granted", request.tabId);
       return { kind: "agent_tab", authorized: true };
     case "revoke_agent_tab":
-      await revokeAgentTab();
+      await revokeAgentTab("revoked_by_user", await authorizedTab());
       return { kind: "agent_tab", authorized: false };
   }
 }

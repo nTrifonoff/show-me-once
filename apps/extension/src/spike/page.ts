@@ -135,3 +135,24 @@ element("#reset-pairing").addEventListener("click", () => {
   pairing.textContent = "";
   chrome.storage.local.set({ pairingToken: randomToken() }).catch(report);
 });
+
+// --- Local diagnostics (sanitized; see src/diagnostics.ts) ---
+
+const diagnostics = element("#diagnostics");
+const showDiagnostics = async (): Promise<void> => {
+  const stored = await chrome.storage.session.get("diagnostics");
+  const entries: unknown = stored.diagnostics;
+  diagnostics.textContent = Array.isArray(entries)
+    ? entries.map((entry) => JSON.stringify(entry)).join("\n")
+    : "no diagnostics";
+  diagnostics.hidden = false;
+};
+element("#show-diagnostics").addEventListener("click", () => {
+  showDiagnostics().catch(report);
+});
+element("#clear-diagnostics").addEventListener("click", () => {
+  chrome.storage.session
+    .remove("diagnostics")
+    .then(showDiagnostics)
+    .catch(report);
+});

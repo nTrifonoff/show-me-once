@@ -274,4 +274,33 @@ describe("attachSession", () => {
     ]);
     expect(JSON.stringify(session.commandLog)).not.toMatch(/FAKE-secret|"Q"/);
   });
+
+  it("records when each command was sent and how long a timed-out input was awaited", async () => {
+    const fake = fakeTransport((method) =>
+      method === "Input.insertText" ? never() : Promise.resolve({}),
+    );
+    const session = await attachSession(1, new AbortController().signal, {
+      ...options,
+      transport: fake.transport,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await session.query("Runtime.callFunctionOn");
+    const pending = session.input("Input.insertText", { text: "FAKE" });
+    const stopped = expect(pending).rejects.toMatchObject({
+      reason: "dispatch_outcome_unknown",
+      dispatch: "in_flight_unknown",
+    });
+    await vi.advanceTimersByTimeAsync(options.commandTimeoutMs);
+    await stopped;
+
+    expect(session.commandLog).toEqual([
+      expect.objectContaining({ outcome: "ok", startMs: 250 }),
+      expect.objectContaining({
+        method: "Input.insertText",
+        outcome: "timeout",
+        startMs: 250,
+        ms: options.commandTimeoutMs,
+      }),
+    ]);
+  });
 });
