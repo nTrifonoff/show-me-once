@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CDP spike fixture</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px 360px 16px 16px;
+      }
+      section {
+        border: 1px solid #ccc;
+        padding: 12px;
+        margin: 12px 0;
+      }
+      #spacer {
+        height: 1400px;
+        background: repeating-linear-gradient(#fff 0 40px, #f4f4f4 40px 80px);
+      }
+      #event-log {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: 340px;
+        height: 100vh;
+        margin: 0;
+        overflow: auto;
+        background: #111;
+        color: #9f9;
+        font: 11px monospace;
+        padding: 8px;
+        box-sizing: border-box;
+      }
+      .covered-wrap {
+        position: relative;
+        display: inline-block;
+      }
+      .overlay {
+        position: absolute;
+        inset: 0;
+        background: rgb(200 0 0 / 30%);
+      }
+      #moving {
+        position: relative;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>CDP spike fixture</h1>
+    <p>
+      Deterministic page for Milestone 0. Behaviour is selected with query
+      parameters: <code>delay</code>, <code>replace</code>, <code>move</code>,
+      <code>freeze</code>, <code>freezeOn</code>, <code>wide</code>.
+    </p>
+    <div id="spacer">Spacer: targets below require scrolling.</div>
+
+    <section id="click-section">
+      <button id="increment" type="button">Increment</button>
+      Count: <output id="counter">0</output>
+    </section>
+
+    <section id="text-section">
+      <label for="name">Name</label>
+      <input id="name" value="Prefilled value" autocomplete="off" />
+      Echo: <output id="name-echo">Prefilled value</output>
+      <br />
+      <label for="unicode">Unicode</label>
+      <input id="unicode" autocomplete="off" />
+    </section>
+
+    <section id="controls-section">
+      <label><input type="checkbox" id="subscribe" /> Subscribe</label>
+      <br />
+      <label for="country">Country</label>
+      <select id="country">
+        <option value="">Choose</option>
+        <option value="bg">Bulgaria</option>
+        <option value="de" disabled>Germany</option>
+        <option value="fr">France</option>
+        <option value="jp">Japan</option>
+      </select>
+    </section>
+
+    <section id="timing-section">
+      <div id="delayed-slot"></div>
+      <div id="replace-slot">
+        <button class="replaceable" type="button">Replaceable</button>
+      </div>
+      Replaceable clicks: <output id="replace-counter">0</output>
+      <br />
+      <button id="moving" type="button">Moving</button>
+    </section>
+
+    <section id="identity-section">
+      <button type="button" class="delete">Delete</button>
+      <button type="button" class="delete" style="display: none">Delete</button>
+      <button id="disabled-button" type="button" disabled>Disabled</button>
+      <span class="covered-wrap"
+        ><button id="covered" type="button">Covered</button
+        ><span class="overlay"></span
+      ></span>
+    </section>
+
+    <section id="sensitive-section">
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="off" />
+      <label for="otp">One-time code</label>
+      <input id="otp" name="otp" autocomplete="one-time-code" />
+    </section>
+
+    <section id="scroll-section">
+      <!-- Nested container scrolled on both axes; the page itself scrolls too. -->
+      <div
+        id="nested-scroller"
+        style="width: 300px; height: 120px; overflow: auto; border: 1px solid"
+      >
+        <div style="height: 600px; width: 900px">Nested spacer</div>
+        <button id="nested-target" type="button" style="margin-left: 800px">
+          Nested target
+        </button>
+      </div>
+      Nested clicks: <output id="nested-counter">0</output>
+      <!-- Opt-in (wide=1): makes the page itself scroll horizontally. -->
+      <div id="wide-row" hidden style="white-space: nowrap">
+        <span style="display: inline-block; width: 2400px">Wide spacer</span>
+        <button id="far-right" type="button">Far right</button>
+        <!-- Trailing space lets the target be centred, clear of the fixed event log. -->
+        <span style="display: inline-block; width: 1200px"></span>
+      </div>
+      Far-right clicks: <output id="wide-counter">0</output>
+    </section>
+
+    <section id="freeze-section">
+      <button id="freeze" type="button">Freeze</button>
+      Freezes: <output id="freeze-counter">0</output>
+    </section>
+
+    <pre id="event-log"></pre>
+
+    <script>
+      "use strict";
+      const params = new URLSearchParams(location.search);
+      const logElement = document.getElementById("event-log");
+
+      // Independent delivery evidence: every relevant event with its isTrusted flag and target.
+      window.__fixtureEvents = [];
+      const loggedTypes = [
+        "pointerdown",
+        "pointerup",
+        "mousedown",
+        "mouseup",
+        "click",
+        "focusin",
+        "keydown",
+        "keyup",
+        "beforeinput",
+        "input",
+        "change",
+      ];
+      const describeTarget = (node) =>
+        node instanceof Element
+          ? node.id || node.className || node.localName
+          : String(node && node.nodeName);
+      for (const type of loggedTypes) {
+        window.addEventListener(
+          type,
+          function fixtureEventLog(event) {
+            const entry = {
+              type,
+              target: describeTarget(event.target),
+              trusted: event.isTrusted,
+            };
+            if ("inputType" in event) entry.inputType = event.inputType;
+            if ("data" in event && event.data !== null) entry.data = event.data;
+            if ("key" in event) entry.key = event.key;
+            window.__fixtureEvents.push(entry);
+            logElement.textContent += JSON.stringify(entry) + "\n";
+            logElement.scrollTop = logElement.scrollHeight;
+          },
+          { capture: true },
+        );
+      }
+
+      const increment = (id) => {
+        const output = document.getElementById(id);
+        output.textContent = String(Number(output.textContent) + 1);
+      };
+
+      document
+        .getElementById("increment")
+        .addEventListener("click", () => increment("counter"));
+      document
+        .getElementById("nested-target")
+        .addEventListener("click", () => increment("nested-counter"));
+      document
+        .getElementById("far-right")
+        .addEventListener("click", () => increment("wide-counter"));
+      document.getElementById("wide-row").hidden = params.get("wide") !== "1";
+      document.getElementById("name").addEventListener("input", (event) => {
+        document.getElementById("name-echo").textContent = event.target.value;
+      });
+
+      const delay = Number(params.get("delay"));
+      if (delay > 0) {
+        setTimeout(() => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.id = "delayed";
+          button.textContent = "Delayed action";
+          button.addEventListener("click", () => increment("counter"));
+          document.getElementById("delayed-slot").append(button);
+        }, delay);
+      }
+
+      // replace=hover-once | hover-always | press: swap the button for an identical new node.
+      const replaceMode = params.get("replace");
+      const makeReplaceable = (generation) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "replaceable";
+        button.dataset.generation = String(generation);
+        button.textContent = "Replaceable";
+        button.addEventListener("click", () => increment("replace-counter"));
+        const replace = () =>
+          document
+            .getElementById("replace-slot")
+            .replaceChildren(makeReplaceable(generation + 1));
+        if (
+          replaceMode === "hover-always" ||
+          (replaceMode === "hover-once" && generation === 0)
+        ) {
+          button.addEventListener("pointermove", replace, { once: true });
+        }
+        if (replaceMode === "press" && generation === 0) {
+          button.addEventListener("pointerdown", replace, { once: true });
+        }
+        return button;
+      };
+      document
+        .getElementById("replace-slot")
+        .replaceChildren(makeReplaceable(0));
+
+      if (params.get("move") === "1") {
+        // Timer-driven rather than requestAnimationFrame: headless Chromium produces frames
+        // irregularly, which left an rAF animation almost static (observed).
+        const moving = document.getElementById("moving");
+        setInterval(() => {
+          moving.style.left = `${Math.round(Math.sin(performance.now() / 150) * 120)}px`;
+        }, 16);
+      }
+
+      const freezeMs = Number(params.get("freeze") ?? "1500");
+      document.getElementById("freeze").addEventListener("mousedown", () => {
+        if (params.get("freezeOn") !== "mousedown") return;
+        const end = performance.now() + freezeMs;
+        while (performance.now() < end) {
+          /* deliberate main-thread block */
+        }
+      });
+      document.getElementById("freeze").addEventListener("click", () => {
+        increment("freeze-counter");
+        if (params.get("freezeOn") === "mousedown") return;
+        const end = performance.now() + freezeMs;
+        while (performance.now() < end) {
+          /* deliberate main-thread block */
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Show Me Once — CDP spike</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+      }
+      select {
+        max-width: 100%;
+      }
+      pre {
+        background: #f4f4f4;
+        padding: 8px;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>CDP spike (M0)</h1>
+    <p>
+      Open the fixture URL in the target tab first, then click the extension's
+      toolbar button on that tab.
+    </p>
+    <p id="fixture"></p>
+    <select></select>
+    <button id="run" type="button">Run</button>
+    <button id="cancel" type="button">Cancel</button>
+    <button id="status" type="button">Status</button>
+    <pre></pre>
+    <script type="module" src="spike/page.js"></script>
+  </body>
+</html>
