@@ -815,6 +815,89 @@ test("target tab in the background: verified success or typed stop, never a fals
   await expectDetached(harness, tabId);
 });
 
+test.describe("foreground execution contract", () => {
+  const foregroundState = (harness: Harness, tabIds: number[]) =>
+    harness.spikePage.evaluate(async (ids) => {
+      const state: Record<string, { active: boolean; windowFocused: boolean }> =
+        {};
+      for (const id of ids) {
+        const tab = await chrome.tabs.get(id);
+        const browserWindow = await chrome.windows.get(tab.windowId);
+        state[String(id)] = {
+          active: tab.active,
+          windowFocused: browserWindow.focused,
+        };
+      }
+      return state;
+    }, tabIds);
+
+  test("activates exactly the target tab and focuses its window before input; other tabs and windows get nothing", async ({
+    context,
+    harness,
+  }) => {
+    const target = await harness.open();
+    // A decoy fixture tab becomes the active tab of the target's window.
+    const decoy = await harness.open();
+    // Another window with its own fixture tab takes the focus.
+    const [otherPage, otherTabId] = await Promise.all([
+      context.waitForEvent("page"),
+      harness.spikePage.evaluate(async (u) => {
+        const created = await chrome.windows.create({ url: u, focused: true });
+        return created?.tabs?.[0]?.id;
+      }, fixtureUrl),
+    ]);
+    await otherPage.waitForLoadState("load");
+    if (otherTabId === undefined) throw new Error("tab id missing");
+    const before = await foregroundState(harness, [
+      target.tabId,
+      decoy.tabId,
+      otherTabId,
+    ]);
+    // Headless Chromium does not model OS window focus (creating a focused window leaves the first one
+    // reported as focused too), so only tab selection is a reliable precondition here; real focus is manual.
+    expect(before[String(target.tabId)]?.active).toBe(false);
+
+    const result = await harness.run(target.tabId, "click-increment");
+    await saveEvidence("foreground-contract", { before, result });
+
+    expect(result.status).toBe("completed");
+    await expect(target.page.locator("#counter")).toHaveText("1");
+    const after = await foregroundState(harness, [
+      target.tabId,
+      decoy.tabId,
+      otherTabId,
+    ]);
+    expect(after[String(target.tabId)]).toEqual({
+      active: true,
+      windowFocused: true,
+    });
+    expect(after[String(decoy.tabId)]?.active).toBe(false);
+    // The other window's own active tab is untouched.
+    expect(after[String(otherTabId)]?.active).toBe(true);
+    expect(await fixtureEvents(decoy.page)).toEqual([]);
+    expect(await fixtureEvents(otherPage)).toEqual([]);
+  });
+
+  test("a target that cannot be brought to the foreground stops before any browser input", async ({
+    harness,
+  }) => {
+    const { tabId, page } = await harness.open();
+    await page.close();
+    const result = await harness.run(tabId, "click-increment");
+    expect(result).toMatchObject({
+      status: "stopped",
+      steps: [],
+      stop: {
+        stepIndex: -1,
+        reason: "target_not_foreground",
+        dispatch: "none",
+      },
+      commandLog: [],
+    });
+    expect(result.cleanup).toBeUndefined();
+  });
+});
+
 test.describe("review regressions", () => {
   test("focus stolen after select-all: no text reaches any field", async ({
     harness,

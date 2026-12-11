@@ -263,6 +263,207 @@ test("authorization: only the fixture page, revoked by navigation; nothing is ty
   expect((await nameState(page)).inserts).toBe(0);
 });
 
+/** Counts every kind of input the executor can send, including hover, in the current document. */
+const watchAllInput = (page: Page) =>
+  page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __allInput: string[] }).__allInput = seen;
+    for (const type of [
+      "pointermove",
+      "mousemove",
+      "pointerdown",
+      "mousedown",
+      "keydown",
+      "beforeinput",
+      "input",
+      "focusin",
+    ])
+      window.addEventListener(type, () => seen.push(type), { capture: true });
+  });
+const allInput = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { __allInput: string[] }).__allInput,
+  );
+
+const authorizationEvents = (bridge: Bridge) =>
+  bridge.spikePage.evaluate(async () => {
+    const stored = await chrome.storage.session.get("diagnostics");
+    const entries = (stored.diagnostics ?? []) as {
+      type: string;
+      event?: string;
+      tabId?: number;
+    }[];
+    return entries
+      .filter((entry) => entry.type === "authorization")
+      .map((entry) => `${entry.event ?? ""}:${String(entry.tabId)}`);
+  });
+const storedAgentTab = (bridge: Bridge) =>
+  bridge.spikePage.evaluate(
+    async () => (await chrome.storage.session.get("agentTabId")).agentTabId,
+  );
+
+/** The agent call is refused, and nothing reached the page or attached to it. */
+async function expectRefusedWithoutInput(
+  bridge: Bridge,
+  server: McpServer,
+  tabId: number,
+  page: Page | undefined,
+): Promise<void> {
+  expect(await server.call("FAKE must not be typed")).toMatchObject({
+    outcome: "rejected",
+    reason: "no_target_tab",
+    executed: false,
+  });
+  if (page === undefined) return;
+  expect(await allInput(page)).toEqual([]);
+  expect(await nameState(page)).toMatchObject({
+    value: "Prefilled value",
+    echo: "Prefilled value",
+    inserts: 0,
+  });
+  expect(await bridge.send({ type: "status", tabId })).toMatchObject({
+    running: false,
+    extensionAttached: false,
+  });
+}
+
+test("authorization: reloading the authorized tab revokes it, also after a completed run; the tool types nothing", async ({
+  bridge,
+}) => {
+  const server = await bridge.startServer();
+  await bridge.connected(server);
+  const { tabId, page } = await bridge.openFixture();
+
+  // Authorize, reload that exact tab, call: no re-authorization in between.
+  await bridge.send({ type: "authorize_agent_tab", tabId });
+  await page.reload();
+  expect(await storedAgentTab(bridge)).toBeUndefined();
+  await expect(bridge.spikePage.locator("#agent-tab")).toHaveText(
+    "not allowed on any tab",
+  );
+  await watchAllInput(page);
+  await expectRefusedWithoutInput(bridge, server, tabId, page);
+
+  // Same after the debugger has already been used on that tab.
+  await bridge.send({ type: "authorize_agent_tab", tabId });
+  expect(await server.call("FAKE first")).toMatchObject({
+    outcome: "completed",
+  });
+  // A local, sanitized run diagnostic was recorded; it holds no input text or token.
+  const diagnostics = await bridge.spikePage.evaluate(
+    async () => (await chrome.storage.session.get("diagnostics")).diagnostics,
+  );
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      type: "run",
+      source: "agent",
+      tabId,
+      status: "completed",
+      commands: expect.arrayContaining([
+        expect.objectContaining({ method: "Input.insertText", outcome: "ok" }),
+      ]),
+    }),
+  );
+  expect(JSON.stringify(diagnostics)).not.toMatch(
+    new RegExp(`FAKE|${bridge.token}|Prefilled|detail`),
+  );
+  await page.reload();
+  await watchAllInput(page);
+  await expectRefusedWithoutInput(bridge, server, tabId, page);
+
+  expect(await authorizationEvents(bridge)).toEqual([
+    `granted:${String(tabId)}`,
+    `revoked_loading:${String(tabId)}`,
+    "agent_run_rejected_no_target_tab:undefined",
+    `granted:${String(tabId)}`,
+    `revoked_loading:${String(tabId)}`,
+    "agent_run_rejected_no_target_tab:undefined",
+  ]);
+});
+
+test("authorization: cross-document navigation to the same fixture path, and closing the tab, revoke it", async ({
+  bridge,
+}) => {
+  const server = await bridge.startServer();
+  await bridge.connected(server);
+
+  // Same origin and path, so the pre-run page check would pass: only revocation can refuse this.
+  const navigated = await bridge.openFixture();
+  await bridge.send({ type: "authorize_agent_tab", tabId: navigated.tabId });
+  await navigated.page.goto(`${fixtureUrl}?navigated=1`);
+  expect(await storedAgentTab(bridge)).toBeUndefined();
+  await watchAllInput(navigated.page);
+  await expectRefusedWithoutInput(
+    bridge,
+    server,
+    navigated.tabId,
+    navigated.page,
+  );
+
+  const closed = await bridge.openFixture();
+  await bridge.send({ type: "authorize_agent_tab", tabId: closed.tabId });
+  await closed.page.close();
+  await expect.poll(() => storedAgentTab(bridge)).toBeUndefined();
+  await expectRefusedWithoutInput(bridge, server, closed.tabId, undefined);
+
+  expect(await authorizationEvents(bridge)).toEqual([
+    `granted:${String(navigated.tabId)}`,
+    `revoked_url_changed:${String(navigated.tabId)}`,
+    "agent_run_rejected_no_target_tab:undefined",
+    `granted:${String(closed.tabId)}`,
+    `revoked_tab_removed:${String(closed.tabId)}`,
+    "agent_run_rejected_no_target_tab:undefined",
+  ]);
+});
+
+test("foreground contract: the agent run activates exactly the authorized tab and focuses its window; decoys get no input", async ({
+  context,
+  bridge,
+}) => {
+  const target = await bridge.openFixture();
+  await bridge.send({ type: "authorize_agent_tab", tabId: target.tabId });
+  // A decoy fixture tab becomes active in the target's window; another window holds a third fixture tab.
+  const decoy = await bridge.openFixture();
+  const [otherPage, otherTabId] = await Promise.all([
+    context.waitForEvent("page"),
+    bridge.spikePage.evaluate(async (u) => {
+      const created = await chrome.windows.create({ url: u, focused: true });
+      return created?.tabs?.[0]?.id;
+    }, fixtureUrl),
+  ]);
+  await otherPage.waitForLoadState("load");
+  const state = () =>
+    bridge.spikePage.evaluate(
+      async (ids) =>
+        Promise.all(
+          ids.map(async (id) => {
+            const tab = await chrome.tabs.get(id);
+            const browserWindow = await chrome.windows.get(tab.windowId);
+            return { active: tab.active, windowFocused: browserWindow.focused };
+          }),
+        ),
+      [target.tabId, decoy.tabId, otherTabId ?? -1],
+    );
+  expect((await state())[0]?.active).toBe(false);
+
+  const server = await bridge.startServer();
+  await bridge.connected(server);
+  expect(await server.call("FAKE foreground")).toMatchObject({
+    outcome: "completed",
+  });
+  const [targetAfter, decoyAfter, otherAfter] = await state();
+  // Headless Chromium does not model OS window focus between windows; real focus is a manual check.
+  expect(targetAfter).toEqual({ active: true, windowFocused: true });
+  expect(decoyAfter?.active).toBe(false);
+  expect(otherAfter?.active).toBe(true);
+  expect((await nameState(target.page)).value).toBe("FAKE foreground");
+  for (const page of [decoy.page, otherPage])
+    expect(await nameState(page)).toMatchObject({
+      value: "Prefilled value",
+      inserts: 0,
+    });
+});
+
 test("a server that goes away mid-run stops the run; the restarted server reconnects and nothing is replayed", async ({
   bridge,
 }) => {
