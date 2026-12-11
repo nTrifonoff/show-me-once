@@ -149,6 +149,79 @@ describe("agent authorization", () => {
     expect(revoked).toHaveBeenCalledOnce();
   });
 
+  describe("revalidate (after foreground preparation)", () => {
+    const changedDuringPreparation = {
+      reason: "target_changed",
+      dispatch: "none",
+    };
+
+    it("passes for the same authorized, unchanged fixture tab", async () => {
+      const { authorization } = setup();
+      await authorization.authorize(7);
+      const generation = authorization.navigationGeneration(7);
+      await expect(
+        authorization.revalidate(7, generation),
+      ).resolves.toBeUndefined();
+    });
+
+    it("stops when the tab navigated during preparation, even if it was authorized again since", async () => {
+      const { authorization } = setup();
+      await authorization.authorize(7);
+      const generation = authorization.navigationGeneration(7);
+      await authorization.tabChanged(7, "loading");
+      await authorization.authorize(7);
+      await expect(
+        authorization.revalidate(7, generation),
+      ).rejects.toMatchObject(changedDuringPreparation);
+    });
+
+    it("stops when the authorization was revoked or moved to another tab", async () => {
+      const { authorization } = setup();
+      await authorization.authorize(7);
+      const generation = authorization.navigationGeneration(7);
+      await authorization.revoke();
+      await expect(
+        authorization.revalidate(7, generation),
+      ).rejects.toMatchObject(changedDuringPreparation);
+      await authorization.authorize(8);
+      await expect(
+        authorization.revalidate(7, generation),
+      ).rejects.toMatchObject(changedDuringPreparation);
+    });
+
+    it("stops when the tab no longer shows the expected page, or is gone", async () => {
+      const page = { tab: loaded as TabSnapshot | undefined };
+      const { authorization } = setup({
+        getTab: () => Promise.resolve(page.tab),
+      });
+      await authorization.authorize(7);
+      const generation = authorization.navigationGeneration(7);
+      page.tab = { url: "http://127.0.0.1:4178/", status: "complete" };
+      await expect(
+        authorization.revalidate(7, generation),
+      ).rejects.toMatchObject(changedDuringPreparation);
+      page.tab = undefined;
+      await expect(
+        authorization.revalidate(7, generation),
+      ).rejects.toMatchObject(changedDuringPreparation);
+    });
+
+    it("sees a revocation requested while the page is being checked", async () => {
+      const check = deferred<TabSnapshot | undefined>();
+      const tab = {
+        next: (): Promise<TabSnapshot | undefined> => Promise.resolve(loaded),
+      };
+      const { authorization } = setup({ getTab: () => tab.next() });
+      await authorization.authorize(7);
+      const generation = authorization.navigationGeneration(7);
+      tab.next = () => check.promise;
+      const revalidated = authorization.revalidate(7, generation);
+      void authorization.revoke();
+      check.resolve(loaded);
+      await expect(revalidated).rejects.toMatchObject(changedDuringPreparation);
+    });
+  });
+
   it("a targeted revocation leaves a newer authorization for another tab alone", async () => {
     const { authorization, stored } = setup();
     await authorization.authorize(8);

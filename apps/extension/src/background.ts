@@ -15,6 +15,7 @@ import {
   runSteps,
   type RunOptions,
   type RunResult,
+  type Step,
 } from "./cdp/run.js";
 import {
   appendDiagnostic,
@@ -28,6 +29,11 @@ import {
   createAgentAuthorization,
   type TabChange,
 } from "./agent-authorization.js";
+import {
+  prepareForeground,
+  runPrepared,
+  type ForegroundDeps,
+} from "./foreground.js";
 import { createRunGate } from "./run-gate.js";
 import {
   parseRequest,
@@ -133,6 +139,7 @@ async function executeAgentRun(
     recordAuthorization("agent_run_rejected_no_target_tab", undefined);
     return { kind: "rejected", reason: "no_target_tab" };
   }
+  const generation = authorization.navigationGeneration(tabId);
   // Taken before the page check, so it does not widen the window between that check and the attach.
   const visibilityBefore = await visibility(tabId);
   // Checked immediately before execution; never retargeted.
@@ -145,12 +152,71 @@ async function executeAgentRun(
   const result = await gate.run(
     { tabId, source: "agent" },
     (runSignal) =>
-      runSteps(tabId, fillNameSteps(text), runSignal, agentRunOptions),
+      runInForeground(
+        tabId,
+        fillNameSteps(text),
+        runSignal,
+        agentRunOptions,
+        generation,
+        // Activation and focus are asynchronous: the authorization and the page are checked again after them.
+        () => authorization.revalidate(tabId, generation),
+      ),
     signal,
   );
   if (result === undefined) return { kind: "rejected", reason: "busy" };
   recordRun(result, "agent", tabId, startedAt, visibilityBefore);
   return { kind: "run", result: toAgentResult(result) };
+}
+
+// --- Foreground execution (shared by spike-page and agent runs) ---
+
+const foregroundTimeoutMs = 2000;
+
+const foregroundDeps: ForegroundDeps = {
+  getTab: async (tabId) => {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      return { windowId: tab.windowId, active: tab.active };
+    } catch {
+      return undefined;
+    }
+  },
+  activateTab: async (tabId) => {
+    await chrome.tabs.update(tabId, { active: true });
+  },
+  focusWindow: async (windowId) => {
+    await chrome.windows.update(windowId, { focused: true });
+  },
+  isWindowFocused: async (windowId) => {
+    const browserWindow = await chrome.windows.get(windowId);
+    return browserWindow.focused && browserWindow.state !== "minimized";
+  },
+  onFocusChanged: chrome.windows.onFocusChanged,
+};
+
+/**
+ * Brings the exact target tab to the foreground (active tab, focused window), verifies it, revalidates,
+ * then runs. `generation` is the tab's navigation generation when the run was requested.
+ */
+function runInForeground(
+  tabId: number,
+  steps: readonly Step[],
+  signal: AbortSignal,
+  options: RunOptions,
+  generation: number,
+  revalidate: () => Promise<void> = () => Promise.resolve(),
+): Promise<RunResult> {
+  return runPrepared(
+    async () => {
+      await prepareForeground(tabId, signal, foregroundDeps, {
+        timeoutMs: foregroundTimeoutMs,
+        isUnchanged: () =>
+          authorization.navigationGeneration(tabId) === generation,
+      });
+      await revalidate();
+    },
+    () => runSteps(tabId, steps, signal, options),
+  );
 }
 
 // --- Local diagnostics (sanitized; never sent to the agent or the MCP server) ---
@@ -346,12 +412,19 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
         ...scenario.options,
         platform,
       };
+      const generation = authorization.navigationGeneration(request.tabId);
       const visibilityBefore = await visibility(request.tabId);
       const startedAt = new Date();
       const result = await gate.run(
         { tabId: request.tabId, source: "page" },
         (runSignal) =>
-          runSteps(request.tabId, scenario.steps, runSignal, options),
+          runInForeground(
+            request.tabId,
+            scenario.steps,
+            runSignal,
+            options,
+            generation,
+          ),
       );
       if (result === undefined) return { kind: "rejected", reason: "busy" };
       recordRun(result, "page", request.tabId, startedAt, visibilityBefore);

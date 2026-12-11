@@ -1,6 +1,8 @@
 /** Why an execution stopped. Every non-success terminal path maps to exactly one reason. */
 export type StopReason =
   | "attach_failed"
+  | "target_not_foreground"
+  | "target_changed"
   | "cdp_command_failed"
   | "cdp_timeout"
   | "debugger_detached"

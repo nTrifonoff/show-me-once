@@ -9,6 +9,8 @@
 // - The generations live in memory only: they guard operations in flight, which do not outlive the service
 //   worker. The stored authorization itself (chrome.storage.session) survives worker and server restarts.
 
+import { StopError } from "./cdp/stop.js";
+
 export type AuthorizationRefusal = "target_page_mismatch" | "target_changed";
 
 export type AuthorizeOutcome =
@@ -47,6 +49,13 @@ export interface AgentAuthorization {
   revoke(onlyTab?: number): Promise<number | undefined>;
   /** The authorized tab, read in order with pending authorizations and revocations. */
   current(): Promise<number | undefined>;
+  /** Changes whenever tabChanged is called for the tab; compare two readings to detect a change. */
+  navigationGeneration(tabId: number): number;
+  /**
+   * After asynchronous preparation (activation, focus): throws StopError target_changed unless `tabId`
+   * still shows the expected page, is still the authorized tab, and has not changed since `generation`.
+   */
+  revalidate(tabId: number, generation: number): Promise<void>;
 }
 
 export function createAgentAuthorization(
@@ -104,6 +113,20 @@ export function createAgentAuthorization(
     },
     current() {
       return serialize(() => deps.store.load());
+    },
+    navigationGeneration: generation,
+    async revalidate(tabId, since) {
+      const tab = await deps.getTab(tabId);
+      const expectedPage =
+        tab?.url !== undefined && deps.isExpectedPage(tab.url);
+      // Read last and in queue order, so a revocation requested meanwhile is seen.
+      const authorized = await serialize(() => deps.store.load());
+      if (!expectedPage || authorized !== tabId || generation(tabId) !== since)
+        throw new StopError(
+          "target_changed",
+          "none",
+          "authorization or page changed during preparation",
+        );
     },
   };
 }

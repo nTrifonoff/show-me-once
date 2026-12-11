@@ -19,6 +19,8 @@ export const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
 const stopReason = z.enum([
   "attach_failed",
+  "target_not_foreground",
+  "target_changed",
   "cdp_command_failed",
   "cdp_timeout",
   "debugger_detached",
