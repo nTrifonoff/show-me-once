@@ -21,14 +21,22 @@ that fail are counted and not shown.
   autocomplete}` (each optional), `context {form, landmark, section, container}`, `selector` and
   `evidence {sameRoleName, sameRoleNameContext, ordinal}` (diagnostic only, never sufficient for identity),
   `frame: "top"`.
-- Effects (evidence, not proof): `navigation {kind: document | same_document, displayUrl, inputDependent}`,
+- Effects (evidence, not proof): `navigation {kind: document | same_document, displayUrl, verifyUrl?,
+  inputDependent}` (`verifyUrl`, added in M2: the verification form, see Navigation destinations),
   `targetRemoved`, `stateChanges [{property, before, after}]` for `aria-expanded/pressed/selected/checked` and
-  `open`.
+  `open`; added in M2 (optional, backward compatible): `textAppeared [{inputId, scope}]` (more elements whose
+  whole text is that input's value than before, all inside one list, table or landmark `scope {tag, role, id,
+  testId, classes, label, section}`) and `fieldCleared` (Enter on a field that held text left it empty; supporting
+  evidence only). Observed per click and Enter until the next user interaction, unload or 2.5 s. Recordings made
+  before M2 lack them; their click and Enter steps are refused at replay and must be recorded again.
 - Screenshot: `{status: "captured", assetId (sc_…), mime, image, viewport, highlight | null, redactions}` or
   `{status: "omitted", reason}`. Reasons: `capture_failed`, `rate_limited`, `superseded`, `tab_not_visible`,
   `page_changed`, `scan_incomplete`, `viewport_mismatch`, `sanitize_failed`, `storage_failed`, `sensitive_step`,
-  `not_applicable`, `privacy_context_unavailable` (defensive: a sensitive value was typed on another page; normally the recording has already stopped). Image bytes live in the IndexedDB `screenshots` store, keyed by `assetId`; M4 export embeds them.
-- URLs: `displayUrl` keeps origin, path and parameter *names*, with every value blanked. An executable `url` is the
+  `not_applicable`, `privacy_context_unavailable` (defensive: a sensitive value was typed on another page; normally the recording has already stopped); run screenshots only: `storage_limit`, and for the step a run stopped at
+  `run_cancelled`, `session_ended`, `page_unresponsive`. Image bytes live in the IndexedDB `screenshots` store, keyed by `assetId`; M4 export embeds them.
+- URLs: `displayUrl` keeps origin, path and parameter *names*; a part (path segment, fragment-route segment, query
+  value) that is exactly one typed value becomes `{{in_…}}`, one that contains typed text `[typed]`, and every
+  other query value is blank (`destinationDisplay`, `packages/shared/src/destination.ts`). An executable `url` is the
   full URL only if sanitization removed nothing (no credentials, secret-like path segments, sensitive or
   secret-like parameters or fragments); otherwise it is `null`, and a navigation that needs it is an
   `unsafe_navigation_url` marker. A changed URL is never replayed.
@@ -36,13 +44,22 @@ that fail are counted and not shown.
   attributes, context, selector, option and marker labels, display URLs) has typed values replaced by
   `{{in_…}}` (the value of that input, exactly one input typed it) or `[typed]` (not attributable). Every
   referenced input must exist. A URL with a replaced part is never `executable`.
-- Navigation destinations, three kinds:
-  - display metadata: `displayUrl` (blank query values, typed values as references) — for people, never for
+- Navigation destinations, four forms:
+  - display metadata: `displayUrl` (blank query values except typed ones, which are references) — for people, never for
     navigation;
   - fixed destination: a `navigate` step's `url`, only when nothing was removed and nothing typed appeared in it;
-  - input-dependent evidence: `effects.navigation` with `inputDependent: true`. M2 may compare a destination only
-    after substituting the run's values for `{{in_…}}`; it never navigates to or expects the recorded destination.
-    A URL change alone does not prove that an action succeeded; when the result cannot be established, M2 stops.
+  - verification evidence: `effects.navigation.verifyUrl` (`destinationEvidence`): as the display form, but every
+    query and fragment parameter value that held no typed value is kept, percent-encoded, parameters ordered by
+    name. `null` when it cannot be recorded safely: sanitization removed something (credentials, secret-like path,
+    sensitive or secret-like parameter), the form looks secret-like or exceeds 2048 characters, or a sensitive
+    field was typed earlier in the recording. Kept values are of the same kind an executable URL already keeps:
+    screened for typed values and secrets;
+  - input-dependent evidence: `inputDependent: true` says the destination held a typed value. Replay computes
+    the verification form of the actual destination with the run's values and requires it to equal `verifyUrl`
+    component by component (origin, path, query, fragment). A `{{in_…}}` matches only the exact run value, never a
+    part that merely contains it; a `[typed]` part, an empty run value for a referenced input, a value that two
+    inputs share, or a missing or null `verifyUrl` makes the step `effect_unverifiable` before dispatch. Replay
+    never navigates to a display URL and never expects the recorded value.
 - Text limits: 120 characters for recording names and input labels, 200 for other text, 2048 for URLs, 300 steps,
   100 inputs. All persisted text
   (names, labels, option text, titles, attributes, selectors) is secret-screened; schema validation also rejects
@@ -75,10 +92,32 @@ Example (abridged):
 }
 ```
 
+## Run v1 (implemented in M2)
+
+Source of truth: `packages/shared/src/run.ts` (strict Zod objects; `parseRun` gives `unsupported_version` or
+`invalid`). Stored in the IndexedDB `runs` store, validated on write and read.
+
+- Envelope: `format: "show-me-once/run"`, `schemaVersion: 1`, `id` (UUID), `startedAt`, `endedAt | null`,
+  `runner.extensionVersion`, `target: new_tab | current_tab` (M2 offers only `new_tab`), `recording` (a full
+  Recording v1 snapshot: the run stays interpretable after the recording is renamed, changed or deleted, and the
+  recording's screenshots are kept while a run references it), `status`, `start {status, endedMs}`, `stop`,
+  `steps`.
+- Status: `running`, `completed`, `stopped`, `cancelled`, `interrupted` (the worker or browser stopped mid-run;
+  set at the next worker start, never resumed).
+- Step (one per recording step, same order): `stepId`, `status` (`pending`, `running`, `passed`, `stopped`,
+  `not_run`), `startedMs`/`endedMs` (since run start), `dispatch` (`none`, `preparatory`, `dispatched`,
+  `in_flight_unknown`), `resolution {identity, matches}` (candidate counts only), `verification [{kind, inputId?}]`
+  (`value`, `checked`, `selected`, `navigation`, `state`, `removed`, `text_appeared`, `field_cleared`,
+  `already_in_state`), `screenshot` (same shape as recordings; assets in the `runScreenshots` store).
+- Stop: `{stepIndex (-1 = before the first step), reason, dispatch, detail}`; `detail` holds only a marker kind,
+  candidate counts, the evidence kind or the URL component that failed. Reasons are listed in `stopReasons`.
+- Contains no runtime input values and no page-derived text from the run: no URLs, titles, labels or element text.
+  Screenshots are redacted with the run's values treated as typed text.
+- Invariants checked by the schema: steps follow the recording; one running step at most; terminal runs have an
+  end time and no unfinished steps; a completed run has every step passed and no stop; any other terminal run has
+  a stop.
+
 ## Still to be designed
 
-- Run (M2): recording snapshot or equivalent self-contained timeline, per-step outcome, safe timestamps, sanitized
-  evidence, terminal status and typed reason. No supplied input values in persisted runs or agent results. The
-  verification policy per action is decided in M2 from the effects recorded here.
 - Bridge (M3): version, request ID, message kind, validated payload; correlate responses, reject duplicate execution
   requests, bound message sizes. Consolidated into `packages/shared` in M3.

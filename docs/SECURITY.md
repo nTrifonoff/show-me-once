@@ -16,8 +16,9 @@ comes to contain it. Values entered in unsupported controls (date, time, range, 
 tracked and screened like typed text. The worker keep-alive (an extension API call every 20 s) runs only while
 recording. Only literal echoes are recognized (see M1_RECORDING.md, "Typed values"). Sensitive fields (password type, sensitive autocomplete tokens, sensitive
 words in id/name/label/placeholder, page masking conventions such as `data-private` or `.fs-mask`) become markers
-with no label, fingerprint or screenshot. URLs are stored as a display form with all parameter values blanked, and
-as an executable form only when sanitization removed nothing. Page titles are not stored per step. All persisted
+with no label, fingerprint or screenshot. URLs are stored as a display form with parameter values blanked (a part
+that was exactly one typed value is the reference `{{in_…}}`, other typed parts `[typed]`), and as an executable
+form only when sanitization removed nothing and no typed value appeared in it. Page titles are not stored per step. All persisted
 text is screened for secret patterns (prefixed API keys, JWT, PEM, Luhn-valid card numbers, high-entropy tokens)
 and validated again by the schema. The draft checkpoint in `chrome.storage.session` holds no values or images.
 Permissions: recording needs `scripting` and `<all_urls>` host access to run the content script on the user's page
@@ -43,6 +44,28 @@ that match no pattern, text inside images smaller than 32 px, transformed echoes
 reformatted, translated), values typed into date/time/range/color controls or rich-text editors, content that
 changes without changing any measured geometry (for example new text inside an unchanged box). Do not record on pages
 showing confidential information.
+
+Replay (M2, implemented; see M2_REPLAY.md): run input values exist only in the worker's memory for the duration of
+one run (validated, bounded, cleared when the run ends) and in the side panel's form until it is submitted. They are
+never stored in run records, `chrome.storage.session`, logs, error details or messages to the panel; a run record
+holds a snapshot of the recording, step statuses, dispatch states, candidate counts and verification kinds, but no
+page-derived text from the run (no URL, title, label or element text). Values reach the page only as data:
+compared with page text inside the private isolated world, never put into selectors, scripts or URLs to navigate
+to. A `{{in_…}}` reference matches only the exact run value; an unresolved or empty one is never a wildcard. Marker
+steps (sensitive fields, unsupported controls) stop the run before any input, and a target that looks sensitive at
+replay is refused before dispatch. Run screenshots go through CDP `Page.captureScreenshot` of the run tab and the
+same fail-closed sanitizer as recording: document identity (loader id), foreground and an identical measurement
+before and after capture are checked, editable fields, sensitive elements and any text containing a run value are
+covered, and a failed check is an explicit omission; a screenshot failure never changes a step's verification.
+The step a run stops at is captured the same way through the session still attached (never a new attach, focus
+change or input), or gets an explicit omission. Run screenshots are bounded per run (8 MB, then `storage_limit`).
+Only literal echoes of typed and run values are recognized; since M2 they are matched in the text of adjacent text
+nodes joined in document order (a value split across inline elements is covered; whitespace between words may
+differ), within the existing scan bounds. Not joined: text adjacent only through CSS, separated by hidden text, or
+across shadow-root boundaries. Navigation verification evidence (`verifyUrl`) keeps fixed query values, which
+executable URLs already store, after the same screening; it is null whenever sanitization removed anything or a
+sensitive field was typed earlier. Recovery after a worker restart detaches the debugger only from the tab recorded for a run that
+storage still shows as running, never from another session.
 
 Bridge: loopback only, cryptographically random pairing token, exact approved extension origin, authenticate before accepting requests, no token in URLs/logs, validate messages, size/time bounds, reject unauthorized connections. Origin alone is insufficient; local malware is outside threat model. Explicitly select/authorize execution tab and avoid silent retargeting. No remote endpoints.
 Viewer: validate schema/version/size, render text safely, raster-only embedded images, no external fetch or executable imported content.
