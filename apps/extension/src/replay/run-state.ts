@@ -190,3 +190,20 @@ export function interruptRun(run: Run, now: Date): Run {
     now,
   });
 }
+
+/**
+ * After a run: when its last state could not be saved, one more attempt (never a browser action).
+ * "save_failed" means the run history does not show how the run ended; the outcome itself stands.
+ */
+export async function saveFinalState(
+  saved: boolean,
+  save: () => Promise<void>,
+): Promise<"saved" | "saved_late" | "save_failed"> {
+  if (saved) return "saved";
+  try {
+    await save();
+    return "saved_late";
+  } catch {
+    return "save_failed";
+  }
+}

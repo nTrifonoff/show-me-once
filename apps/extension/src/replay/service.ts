@@ -37,7 +37,12 @@ import {
   type RunToPanel,
 } from "./messages.js";
 import { recoverRuns, type RunAttachment } from "./recovery.js";
-import { applyRunEvent, createRun, type RunEvent } from "./run-state.js";
+import {
+  applyRunEvent,
+  createRun,
+  saveFinalState,
+  type RunEvent,
+} from "./run-state.js";
 
 /**
  * The worker side of runs: validates the request, holds the shared gate (one operation at a time,
@@ -66,7 +71,12 @@ export type RunOutcome =
       inputErrors: { name: string; error: InputErrorCode }[];
       tooLarge: boolean;
     }
-  | { kind: "finished"; run: Run };
+  | {
+      kind: "finished";
+      run: Run;
+      /** False: the run history does not hold this final state (the outcome itself stands). */
+      saved: boolean;
+    };
 
 type InputErrorCode =
   | "missing"
@@ -189,6 +199,19 @@ export function createRunner(deps: RunnerDeps): Runner {
 
     /** Whether the latest state is saved (set by `record`). */
     const persistence = { saved: true };
+    const finished = async (): Promise<RunOutcome> => {
+      // The last state could not be saved: one more attempt, then tell the panel and the caller.
+      const final = await saveFinalState(persistence.saved, () =>
+        putRun(current),
+      );
+      if (final !== "saved")
+        send({
+          type: "run_notice",
+          code: final === "saved_late" ? "run_saved_late" : "run_save_failed",
+          runId: current.id,
+        });
+      return { kind: "finished", run: current, saved: final !== "save_failed" };
+    };
     const record = async (event: RunEvent): Promise<void> => {
       current = applyRunEvent(current, event);
       send({ type: "run", run: current });
@@ -210,7 +233,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       // Stopped before it started (an agent request cancelled meanwhile): no tab is opened.
       if (signal.aborted) {
         await stopBeforeStart(record, "cancelled");
-        return { kind: "finished", run: current };
+        return await finished();
       }
       try {
         const tab = await chrome.tabs.create({
@@ -224,7 +247,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       }
       if (tabId === undefined) {
         await stopBeforeStart(record, "start_page_unavailable");
-        return { kind: "finished", run: current };
+        return await finished();
       }
       const runTab = tabId;
       try {
@@ -239,7 +262,7 @@ export function createRunner(deps: RunnerDeps): Runner {
           record,
           caught instanceof StopError ? caught.reason : "internal_error",
         );
-        return { kind: "finished", run: current };
+        return await finished();
       }
       const options: ExecuteRunOptions = {
         recording,
@@ -259,20 +282,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       clearInterval(keepAlive);
       await chrome.storage.session.remove(attachmentKey).catch(() => undefined);
     }
-    // The last state could not be saved: one more attempt, then tell the panel.
-    if (!persistence.saved) {
-      try {
-        await putRun(current);
-        send({ type: "run_notice", code: "run_saved_late", runId: current.id });
-      } catch {
-        send({
-          type: "run_notice",
-          code: "run_save_failed",
-          runId: current.id,
-        });
-      }
-    }
-    return { kind: "finished", run: current };
+    return finished();
   }
 
   async function stopBeforeStart(

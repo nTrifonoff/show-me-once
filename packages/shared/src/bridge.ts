@@ -59,6 +59,11 @@ export const agentRunSchema = z.strictObject({
   runId: z.uuid(),
   status: z.enum(runStatuses).exclude(["running"]),
   steps: z.strictObject({ total: count, passed: count }),
+  /**
+   * Whether the run's final state is in the run history. False: the browser actions (and their
+   * verification) happened as reported, but the history does not show this outcome.
+   */
+  saved: z.boolean(),
   stop: z
     .strictObject({
       /** -1: before the first step. */

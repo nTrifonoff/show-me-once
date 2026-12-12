@@ -1,6 +1,11 @@
 import { runSchema, type Recording } from "@show-me-once/shared";
 import { describe, expect, it } from "vitest";
-import { applyRunEvent, createRun, interruptRun } from "./run-state.js";
+import {
+  applyRunEvent,
+  createRun,
+  interruptRun,
+  saveFinalState,
+} from "./run-state.js";
 
 const page = { displayUrl: "https://example.com/", title: null };
 const recording: Recording = {
@@ -116,5 +121,34 @@ describe("run state", () => {
       "stopped",
       "not_run",
     ]);
+  });
+});
+
+describe("saving the final state", () => {
+  it("does not save again when the last state is saved", async () => {
+    let calls = 0;
+    const save = (): Promise<void> => {
+      calls += 1;
+      return Promise.resolve();
+    };
+    expect(await saveFinalState(true, save)).toBe("saved");
+    expect(calls).toBe(0);
+  });
+
+  it("retries once and reports whether the history holds the final state", async () => {
+    let calls = 0;
+    expect(
+      await saveFinalState(false, () => {
+        calls += 1;
+        return Promise.resolve();
+      }),
+    ).toBe("saved_late");
+    expect(
+      await saveFinalState(false, () => {
+        calls += 1;
+        return Promise.reject(new Error("quota"));
+      }),
+    ).toBe("save_failed");
+    expect(calls).toBe(2);
   });
 });

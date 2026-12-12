@@ -28,6 +28,7 @@ const completed = {
     runId: "9f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b",
     status: "completed",
     steps: { total: 1, passed: 1 },
+    saved: true,
     stop: null,
   },
 } as const;

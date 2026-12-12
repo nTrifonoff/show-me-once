@@ -53,6 +53,7 @@ export function toAgentOutcome(outcome: RunOutcome): AgentOutcome {
         total: run.steps.length,
         passed: run.steps.filter((step) => step.status === "passed").length,
       },
+      saved: outcome.saved,
       stop: run.stop,
     },
   };

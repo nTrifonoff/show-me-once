@@ -182,10 +182,13 @@ export function toResult(outcome: CallOutcome): CallToolResult {
           outcome: outcome.run.status,
           runId: outcome.run.runId,
           steps: outcome.run.steps,
+          // Present only when false: the run history does not hold this outcome.
+          ...(outcome.run.saved ? {} : { saved: false }),
           ...(outcome.run.stop === null ? {} : { stop: outcome.run.stop }),
           message: runMessage(outcome.run),
         },
-        outcome.run.status !== "completed",
+        // A run whose outcome was not saved is never reported as a plain success.
+        outcome.run.status !== "completed" || !outcome.run.saved,
       );
     case "error":
       return result(
@@ -222,6 +225,13 @@ function rejected(
 }
 
 function runMessage(run: AgentRun): string {
+  const unsaved = run.saved
+    ? ""
+    : " The run could not be saved: the Show Me Once run history does not show this outcome.";
+  return outcomeMessage(run) + unsaved;
+}
+
+function outcomeMessage(run: AgentRun): string {
   const total = String(run.steps.total);
   if (run.stop === null)
     return run.steps.total === 1

@@ -39,6 +39,7 @@ const completed: AgentOutcome = {
     runId,
     status: "completed",
     steps: { total: 1, passed: 1 },
+    saved: true,
     stop: null,
   },
 };
@@ -268,6 +269,7 @@ function gatedExecutor() {
                   runId,
                   status: "cancelled",
                   steps: { total: 1, passed: 0 },
+                  saved: true,
                   stop: {
                     stepIndex: 0,
                     reason: "cancelled",

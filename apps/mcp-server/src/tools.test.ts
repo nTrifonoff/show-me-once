@@ -226,6 +226,7 @@ describe("tool calls", () => {
           runId: "9f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b",
           status: "completed",
           steps: { total: 6, passed: 6 },
+          saved: true,
           stop: null,
         },
       },
@@ -253,6 +254,7 @@ describe("tool calls", () => {
           runId: "1f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b",
           status: "stopped",
           steps: { total: 1, passed: 0 },
+          saved: true,
           stop: {
             stepIndex: 0,
             reason: "ambiguous_target",
@@ -270,6 +272,38 @@ describe("tool calls", () => {
       message: expect.stringContaining(
         "stopped at step 1 of 1 because of ambiguous_target",
       ) as unknown,
+    });
+  });
+
+  it("never reports a run whose final state was not saved as a plain completion", async () => {
+    const { bridge, p } = await withCatalog();
+    const pending = call(bridge, orderTool, { customer: fakeValue, notes: "" });
+    const run = await p.next();
+    p.send({
+      v: 2,
+      type: "result",
+      id: field(run, "id"),
+      outcome: {
+        kind: "run",
+        run: {
+          runId: "9f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b",
+          status: "completed",
+          steps: { total: 6, passed: 6 },
+          saved: false,
+          stop: null,
+        },
+      },
+    });
+    const result = await pending;
+    // The verified steps are reported as such; the missing history entry qualifies the result.
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toEqual({
+      outcome: "completed",
+      runId: "9f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b",
+      steps: { total: 6, passed: 6 },
+      saved: false,
+      message:
+        "All 6 steps ran and were verified. The run could not be saved: the Show Me Once run history does not show this outcome.",
     });
   });
 
