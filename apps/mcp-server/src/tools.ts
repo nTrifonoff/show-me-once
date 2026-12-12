@@ -28,13 +28,17 @@ import {
 /** Room for the run message around the arguments in one bridge frame. */
 const maxArgumentBytes = maxMessageBytes - 4096;
 
+/** The longest any call waits for the extension's result, however many steps the recording has. */
+export const maxRequestTimeoutMs = 30 * 60_000;
+
 /**
  * How long a call waits for the extension's result. A run is bounded by the executor's own
  * per-step deadlines (about 10 s per wait); this is a generous backstop that grows with the
- * recording, so valid long recordings are never cut off. The connection's heartbeat detects a
- * vanished extension much sooner.
+ * recording, capped at 30 minutes. The connection's heartbeat detects a vanished extension much
+ * sooner. On timeout the run is cancelled remotely and the outcome reported as unknown.
  */
-export const requestTimeoutMs = (steps: number): number => 60_000 * (steps + 1);
+export const requestTimeoutMs = (steps: number): number =>
+  Math.min(60_000 * (steps + 1), maxRequestTimeoutMs);
 
 type RejectedReason =
   UnavailableReason | AgentRejection | "arguments_too_large";

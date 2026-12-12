@@ -12,7 +12,12 @@ import {
   token,
   type Peer,
 } from "./testing.js";
-import { callTool, listTools, requestTimeoutMs } from "./tools.js";
+import {
+  callTool,
+  listTools,
+  maxRequestTimeoutMs,
+  requestTimeoutMs,
+} from "./tools.js";
 
 // The MCP side of a tool call over a real bridge, with a scripted extension. Fake values only.
 const fakeValue = "FAKE-tool-value-5d1e";
@@ -145,10 +150,13 @@ describe("tool list", () => {
     expect(JSON.stringify(tool)).not.toMatch(/\\n|\\u0007|‮/);
   });
 
-  it("bounds the time a call waits for its result by the recording's length", () => {
+  it("bounds the time a call waits for its result by the recording's length, at most 30 minutes", () => {
     expect(requestTimeoutMs(0)).toBe(60_000);
     expect(requestTimeoutMs(6)).toBe(420_000);
-    expect(requestTimeoutMs(300)).toBe(18_060_000);
+    expect(requestTimeoutMs(28)).toBe(1_740_000);
+    expect(maxRequestTimeoutMs).toBe(1_800_000);
+    expect(requestTimeoutMs(29)).toBe(maxRequestTimeoutMs);
+    expect(requestTimeoutMs(300)).toBe(maxRequestTimeoutMs);
   });
 });
 
