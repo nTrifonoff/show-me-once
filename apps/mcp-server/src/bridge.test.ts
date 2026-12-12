@@ -192,6 +192,16 @@ describe("message validation", () => {
         reason: "invalid_inputs",
         inputErrors: [{ name: "greeting", error: "missing", value: fakeText }],
       },
+      {
+        kind: "rejected",
+        reason: "invalid_inputs",
+        inputErrors: [{ name: "Not an input name!", error: "missing" }],
+      },
+      {
+        kind: "rejected",
+        reason: "invalid_inputs",
+        inputErrors: [{ name: "greeting", error: "unexpected" }],
+      },
       { kind: "error", message: "Error: raw" },
     ]) {
       const bridge = await startBridge();

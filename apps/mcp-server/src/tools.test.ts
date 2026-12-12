@@ -163,10 +163,6 @@ describe("tool calls", () => {
           { name: "notes", error: "missing" },
         ],
       ],
-      [
-        { customer: fakeValue, notes: "", extra: "x" },
-        [{ name: "extra", error: "unexpected" }],
-      ],
       [{ customer: 7, notes: "" }, [{ name: "customer", error: "not_string" }]],
       [
         { customer: `${fakeValue}\nline`, notes: "" },
@@ -190,6 +186,29 @@ describe("tool calls", () => {
       });
       expect(JSON.stringify(result)).not.toContain(fakeValue);
     }
+    // An unexpected argument's name is caller text (here secret-like): reported, never repeated.
+    const secretName = "sk_live_FAKE_argument_name_9c4e";
+    const unexpected = await call(bridge, orderTool, {
+      customer: fakeValue,
+      notes: "",
+      [secretName]: "x",
+    });
+    expect(unexpected.isError).toBe(true);
+    expect(unexpected.structuredContent).toEqual({
+      outcome: "rejected",
+      reason: "invalid_inputs",
+      unexpectedArguments: true,
+      message: expect.stringContaining("Nothing was executed.") as unknown,
+    });
+    expect(JSON.stringify(unexpected)).not.toMatch(/sk_live|FAKE/);
+    // Known inputs are still named alongside.
+    expect(
+      (await call(bridge, orderTool, { notes: "", [secretName]: "x" }))
+        .structuredContent,
+    ).toMatchObject({
+      inputErrors: [{ name: "customer", error: "missing" }],
+      unexpectedArguments: true,
+    });
     const tooLarge = await call(
       bridge,
       toolNameFor(wide.recordingId, wide.name),

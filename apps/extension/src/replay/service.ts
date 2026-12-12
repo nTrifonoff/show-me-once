@@ -1,6 +1,7 @@
 import {
   validateRunInputs,
   type Recording,
+  type RunInputError,
   type Run,
   type Screenshot,
 } from "@show-me-once/shared";
@@ -68,7 +69,9 @@ export type RunOutcome =
   | {
       kind: "rejected";
       reason: RunRejection;
-      inputErrors: { name: string; error: InputErrorCode }[];
+      inputErrors: { name: string; error: RunInputError }[];
+      /** Arguments the recording does not define were supplied (never named). */
+      unexpected: boolean;
       tooLarge: boolean;
     }
   | {
@@ -77,14 +80,6 @@ export type RunOutcome =
       /** False: the run history does not hold this final state (the outcome itself stands). */
       saved: boolean;
     };
-
-type InputErrorCode =
-  | "missing"
-  | "unexpected"
-  | "not_string"
-  | "too_long"
-  | "multiline"
-  | "control_characters";
 
 export interface Runner {
   /** Resolves once runs left running by a previous worker have been marked interrupted. */
@@ -124,6 +119,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     kind: "rejected",
     reason,
     inputErrors: [],
+    unexpected: false,
     tooLarge: false,
   });
 
@@ -150,6 +146,7 @@ export function createRunner(deps: RunnerDeps): Runner {
           name,
           error,
         })),
+        unexpected: validation.unexpected,
         tooLarge: validation.tooLarge,
       };
     const startUrl = recording.start.url;
@@ -377,6 +374,7 @@ export function createRunner(deps: RunnerDeps): Runner {
               name: entry.name,
               error: entry.error,
             })),
+            unexpected: outcome.unexpected,
             tooLarge: outcome.tooLarge,
           });
         return;

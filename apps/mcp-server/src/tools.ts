@@ -57,7 +57,7 @@ export const rejectionMessage: Record<RejectedReason, string> = {
   recording_not_found: "The recording no longer exists. List the tools again.",
   recording_unreadable: "The saved recording could not be read.",
   invalid_inputs:
-    "Some arguments do not fit the recording's inputs (see inputErrors).",
+    "Some arguments do not fit the recording's inputs (see inputErrors and unexpectedArguments; only the tool's listed parameters are accepted).",
   arguments_too_large: "The arguments are too large to send.",
   no_start_url:
     "The recording's start page cannot be opened safely (its address was not stored).",
@@ -149,6 +149,7 @@ export async function callTool(
     return rejected(
       "invalid_inputs",
       [...validation.errors].map(([name, error]) => ({ name, error })),
+      validation.unexpected,
     );
   }
   const args = Object.fromEntries(
@@ -175,7 +176,11 @@ export function toResult(outcome: CallOutcome): CallToolResult {
     case "unavailable":
       return rejected(outcome.reason);
     case "rejected":
-      return rejected(outcome.reason, outcome.inputErrors);
+      return rejected(
+        outcome.reason,
+        outcome.inputErrors,
+        outcome.unexpectedArguments === true,
+      );
     case "run":
       return result(
         {
@@ -212,12 +217,15 @@ export function toResult(outcome: CallOutcome): CallToolResult {
 function rejected(
   reason: RejectedReason,
   inputErrors: readonly { name: string; error: string }[] = [],
+  unexpectedArguments = false,
 ): CallToolResult {
   return result(
     {
       outcome: "rejected",
       reason,
       ...(inputErrors.length === 0 ? {} : { inputErrors }),
+      // Their names are the caller's text and are never repeated.
+      ...(unexpectedArguments ? { unexpectedArguments: true } : {}),
       message: `${rejectionMessage[reason]} Nothing was executed.`,
     },
     true,

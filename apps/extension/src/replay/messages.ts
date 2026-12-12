@@ -57,6 +57,8 @@ export const runToPanelSchema = z.discriminatedUnion("type", [
         }),
       )
       .max(200),
+    /** Values were sent for names the recording does not define (not repeated). */
+    unexpected: z.boolean(),
     tooLarge: z.boolean(),
   }),
   z.strictObject({

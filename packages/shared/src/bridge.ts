@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { inputDefinitionSchema, limits, safeText } from "./recording.js";
+import {
+  inputDefinitionSchema,
+  inputNamePattern,
+  limits,
+  safeText,
+} from "./recording.js";
 import { runInputErrors } from "./run-inputs.js";
 import {
   dispatchStates,
@@ -80,15 +85,17 @@ export const agentOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("rejected"),
     reason: z.enum(agentRejections),
-    /** Error by input name; names come from the recording or the request, never values. */
+    /** Error by input name; names come from the recording only, never values. */
     inputErrors: z
       .array(
         z.strictObject({
-          name: z.string().max(64),
+          name: z.string().regex(inputNamePattern),
           error: z.enum(runInputErrors),
         }),
       )
       .max(limits.inputs),
+    /** Arguments the recording does not define were supplied (never named: caller text). */
+    unexpectedArguments: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal("run"), run: agentRunSchema }),
   /** The extension failed internally; whether the run started is unknown. */

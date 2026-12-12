@@ -48,12 +48,13 @@ describe("validateRunInputs", () => {
       { customer_name: "four", b: 5, extra: "x" },
     );
     expect(result.ok).toBe(false);
-    if (!result.ok)
+    if (!result.ok) {
       expect(Object.fromEntries(result.errors)).toEqual({
-        extra: "unexpected",
         customer_name: "too_long",
         b: "not_string",
       });
+      expect(result.unexpected).toBe(true);
+    }
     const lines = validateRunInputs([input()], { customer_name: "a\nb" });
     expect(!lines.ok && lines.errors.get("customer_name")).toBe("multiline");
     const control = validateRunInputs([input()], { customer_name: "a\u0000" });
@@ -64,6 +65,25 @@ describe("validateRunInputs", () => {
       customer_name: "x".repeat(10_001),
     });
     expect(!huge.ok && huge.errors.get("customer_name")).toBe("too_long");
+  });
+
+  it("reports unexpected arguments without repeating their names", () => {
+    // A caller-chosen name can carry anything, a secret included.
+    const canary = "sk_live_CANARY_7f3a9";
+    const result = validateRunInputs([input()], {
+      customer_name: "Ada",
+      [canary]: "x",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.unexpected).toBe(true);
+      expect(result.errors.size).toBe(0);
+    }
+    expect(
+      JSON.stringify(result, (_, v: unknown) =>
+        v instanceof Map ? [...v] : v,
+      ),
+    ).not.toContain("CANARY");
   });
 
   it("rejects non-objects and does not read inherited properties", () => {

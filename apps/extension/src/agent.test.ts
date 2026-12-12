@@ -143,18 +143,20 @@ describe("agent outcome", () => {
 
   it("passes rejections with input names and error codes only, bounded", () => {
     const errors = Array.from({ length: 150 }, (_, i) => ({
-      name: `extra_${String(i)}`,
-      error: "unexpected" as const,
+      name: `field_${String(i)}`,
+      error: "missing" as const,
     }));
     const outcome = toAgentOutcome({
       kind: "rejected",
       reason: "invalid_inputs",
       inputErrors: errors,
+      unexpected: true,
       tooLarge: false,
     });
     expect(outcome).toMatchObject({
       kind: "rejected",
       reason: "invalid_inputs",
+      unexpectedArguments: true,
     });
     expect(outcome.kind === "rejected" && outcome.inputErrors).toHaveLength(
       100,

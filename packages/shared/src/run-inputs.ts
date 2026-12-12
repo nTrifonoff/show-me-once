@@ -11,9 +11,9 @@ export const maxRunValueLength = 10_000;
 /** Upper bound for all values of one run together. */
 export const maxRunValuesLength = 100_000;
 
+/** Errors of one recording input. Unexpected arguments are reported together, never by name. */
 export const runInputErrors = [
   "missing",
-  "unexpected",
   "not_string",
   "too_long",
   "multiline",
@@ -29,8 +29,13 @@ export type RunInputValidation =
     }
   | {
       ok: false;
-      /** Error by input name (or by the unexpected parameter's name). */
+      /** Error by input name; only names the recording defines. */
       errors: ReadonlyMap<string, RunInputError>;
+      /**
+       * Arguments the recording does not define were supplied. Their names are caller text and
+       * are never repeated (a name could itself be a secret).
+       */
+      unexpected: boolean;
       /** All values together exceed `maxRunValuesLength`. */
       tooLarge: boolean;
     };
@@ -63,12 +68,11 @@ export function validateRunInputs(
     Array.isArray(supplied)
   ) {
     for (const input of inputs) errors.set(input.name, "missing");
-    return { ok: false, errors, tooLarge: false };
+    return { ok: false, errors, unexpected: false, tooLarge: false };
   }
   const record = supplied as Record<string, unknown>;
   const known = new Set(inputs.map((input) => input.name));
-  for (const name of Object.keys(record))
-    if (!known.has(name)) errors.set(name.slice(0, 64), "unexpected");
+  const unexpected = Object.keys(record).some((name) => !known.has(name));
   const values = new Map<string, string>();
   let total = 0;
   for (const input of inputs) {
@@ -83,6 +87,7 @@ export function validateRunInputs(
     }
   }
   const tooLarge = total > maxRunValuesLength;
-  if (errors.size > 0 || tooLarge) return { ok: false, errors, tooLarge };
+  if (errors.size > 0 || unexpected || tooLarge)
+    return { ok: false, errors, unexpected, tooLarge };
   return { ok: true, values };
 }

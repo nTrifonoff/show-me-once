@@ -127,7 +127,6 @@ export const rejectionText: Record<RunRejection, string> = {
 
 export const inputErrorText: Record<RunInputError, string> = {
   missing: "Required.",
-  unexpected: "Not an input of this recording.",
   not_string: "Must be text.",
   too_long: "Too long.",
   multiline: "Must be a single line.",

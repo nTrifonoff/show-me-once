@@ -411,10 +411,6 @@ test("arguments that do not fit, and agent runs switched off, are refused before
   for (const [args, error] of [
     [{ customer_name: "Grace Hopper" }, { name: "email", error: "missing" }],
     [
-      { ...values, coupon: "FREE" },
-      { name: "coupon", error: "unexpected" },
-    ],
-    [
       { ...values, email: "a\nb" },
       { name: "email", error: "multiline" },
     ],
@@ -429,6 +425,19 @@ test("arguments that do not fit, and agent runs switched off, are refused before
       inputErrors: [error],
       isError: true,
     });
+  // An argument the recording does not define: refused, its (secret-like) name never repeated.
+  const unexpected = await mcp.call(orderTool, {
+    ...values,
+    sk_live_FAKE_coupon_3e1d: "FREE",
+  });
+  expect(unexpected).toEqual({
+    outcome: "rejected",
+    reason: "invalid_inputs",
+    unexpectedArguments: true,
+    message: expect.stringContaining("Nothing was executed.") as unknown,
+    isError: true,
+  });
+  expect(JSON.stringify(unexpected)).not.toMatch(/sk_live|FAKE_coupon/);
 
   // Off: refused by the extension before the runner opens anything.
   await setAgentRuns(recorder, false);
@@ -439,7 +448,7 @@ test("arguments that do not fit, and agent runs switched off, are refused before
   });
   expect(context.pages()).toHaveLength(pages);
   expect((await savedRuns(recorder)).length).toBe(runs);
-  expect(mcp.stderr()).not.toMatch(/Grace|FREE|grace@/);
+  expect(mcp.stderr()).not.toMatch(/Grace|FREE|grace@|sk_live/);
 });
 
 test("an agent run is cancelled by the panel's Stop, by switching agent runs off and by the MCP client; each frees the gate", async ({

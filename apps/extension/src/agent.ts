@@ -40,6 +40,7 @@ export function toAgentOutcome(outcome: RunOutcome): AgentOutcome {
       kind: "rejected",
       reason: outcome.reason,
       inputErrors: outcome.inputErrors.slice(0, limits.inputs),
+      ...(outcome.unexpected ? { unexpectedArguments: true } : {}),
     };
   const { run } = outcome;
   // The runner returns finished runs only.

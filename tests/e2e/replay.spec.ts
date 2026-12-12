@@ -44,7 +44,12 @@ interface RunView {
 
 type RunMessage =
   | { type: "run"; run: RunView }
-  | { type: "run_rejected"; reason: string; inputErrors: unknown[] }
+  | {
+      type: "run_rejected";
+      reason: string;
+      inputErrors: unknown[];
+      unexpected: boolean;
+    }
   | { type: "run_notice"; code: string; runId: string };
 
 const runMessages = (recorder: Recorder): Promise<RunMessage[]> =>
@@ -201,12 +206,11 @@ test("inputs are validated before anything runs: missing, unexpected, wrong type
     reason: "invalid_inputs",
   });
   if (wrong.type !== "run_rejected") throw new Error("expected a rejection");
-  expect(wrong.inputErrors).toEqual(
-    expect.arrayContaining([
-      { name: "extra", error: "unexpected" },
-      { name: "customer_name", error: "not_string" },
-    ]),
-  );
+  // Names the recording does not define are reported together, never repeated.
+  expect(wrong.inputErrors).toEqual([
+    { name: "customer_name", error: "not_string" },
+  ]);
+  expect(wrong.unexpected).toBe(true);
   // Nothing was opened for rejected runs.
   expect(context.pages().length).toBe(pages);
 
