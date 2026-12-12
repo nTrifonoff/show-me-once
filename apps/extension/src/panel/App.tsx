@@ -3,18 +3,17 @@ import {
   ArrowLeft,
   Circle,
   Disc,
-  ExternalLink,
   Save,
   Square,
   Trash,
   TriangleExclamationPoint,
-  Wrench,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { PanelCommand, PanelState } from "../recording/messages.js";
 import type { RunCommand } from "../replay/messages.js";
 import { getRun, listRecordings, listRuns } from "../storage/db.js";
+import { AgentAccess } from "./agent.js";
 import { runNoticeText } from "./run-text.js";
 import { RunDetail, RunForm, RunList } from "./runs.js";
 import { StepList } from "./timeline.js";
@@ -169,7 +168,7 @@ export function App(): ReactNode {
       )}
       <main className="app-main">{body}</main>
       <footer className="app-footer">
-        <DeveloperLink />
+        <AgentAccess />
       </footer>
     </div>
   );
@@ -678,26 +677,5 @@ function Detail({
         )}
       </div>
     </section>
-  );
-}
-
-/** Opens the M0 CDP spike page for the panel window's active tab (developer use). */
-function DeveloperLink(): ReactNode {
-  const tab = useTargetTab();
-  return (
-    <button
-      type="button"
-      className="link-button small muted"
-      disabled={tab === undefined}
-      onClick={() => {
-        if (tab === undefined) return;
-        void chrome.tabs.create({
-          url: chrome.runtime.getURL(`spike.html?tabId=${String(tab.id)}`),
-        });
-      }}
-    >
-      <Wrench size={12} aria-hidden /> Developer: CDP spike page{" "}
-      <ExternalLink size={12} aria-hidden />
-    </button>
   );
 }
