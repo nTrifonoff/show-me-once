@@ -1,3 +1,4 @@
+import type { Run } from "@show-me-once/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   workerToPanelSchema,
@@ -5,6 +6,20 @@ import {
   type PanelCommand,
   type PanelState,
 } from "../recording/messages.js";
+import {
+  runToPanelSchema,
+  type RunCommand,
+  type RunToPanel,
+} from "../replay/messages.js";
+
+/** Run updates: the latest run seen (live or just finished), rejections and notices. */
+export interface RunChannel {
+  run: Run | undefined;
+  rejection: Extract<RunToPanel, { type: "run_rejected" }> | undefined;
+  notice:
+    | (Extract<RunToPanel, { type: "run_notice" }> & { serial: number })
+    | undefined;
+}
 
 export interface Notice {
   code: NoticeCode;
@@ -17,11 +32,18 @@ export interface Notice {
 export function useWorker(): {
   state: PanelState | undefined;
   notice: Notice | undefined;
-  send: (command: PanelCommand) => void;
+  runs: RunChannel;
+  send: (command: PanelCommand | RunCommand) => void;
   dismiss: () => void;
+  clearRejection: () => void;
 } {
   const [state, setState] = useState<PanelState>();
   const [notice, setNotice] = useState<Notice>();
+  const [runs, setRuns] = useState<RunChannel>({
+    run: undefined,
+    rejection: undefined,
+    notice: undefined,
+  });
   const portRef = useRef<chrome.runtime.Port | undefined>(undefined);
 
   useEffect(() => {
@@ -31,6 +53,20 @@ export function useWorker(): {
       const port = chrome.runtime.connect({ name: "panel" });
       portRef.current = port;
       port.onMessage.addListener((raw: unknown) => {
+        const run = runToPanelSchema.safeParse(raw);
+        if (run.success) {
+          const message = run.data;
+          serial += 1;
+          const tag = serial;
+          setRuns((previous) =>
+            message.type === "run"
+              ? { ...previous, run: message.run, rejection: undefined }
+              : message.type === "run_rejected"
+                ? { ...previous, rejection: message }
+                : { ...previous, notice: { ...message, serial: tag } },
+          );
+          return;
+        }
         const parsed = workerToPanelSchema.safeParse(raw);
         if (!parsed.success) return;
         if (parsed.data.type === "state") setState(parsed.data.state);
@@ -56,13 +92,16 @@ export function useWorker(): {
     };
   }, []);
 
-  const send = useCallback((command: PanelCommand) => {
+  const send = useCallback((command: PanelCommand | RunCommand) => {
     portRef.current?.postMessage(command);
   }, []);
   const dismiss = useCallback(() => {
     setNotice(undefined);
   }, []);
-  return { state, notice, send, dismiss };
+  const clearRejection = useCallback(() => {
+    setRuns((previous) => ({ ...previous, rejection: undefined }));
+  }, []);
+  return { state, notice, runs, send, dismiss, clearRejection };
 }
 
 export interface TargetTab {

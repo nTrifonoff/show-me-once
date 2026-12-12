@@ -103,6 +103,11 @@ export const omissionText: Record<OmissionReason, string> = {
   not_applicable: "No screenshot",
   privacy_context_unavailable:
     "No screenshot: a sensitive value typed on an earlier page cannot be checked here",
+  storage_limit:
+    "No screenshot: this run's screenshot storage limit was reached",
+  run_cancelled: "No screenshot: the run was stopped",
+  session_ended: "No screenshot: the tab or its connection had ended",
+  page_unresponsive: "No screenshot: the page was not responding",
 };
 
 export const endText: Record<EndReason, string> = {

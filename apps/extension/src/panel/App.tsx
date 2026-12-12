@@ -1,4 +1,4 @@
-import type { Recording } from "@show-me-once/shared";
+import type { Recording, Run } from "@show-me-once/shared";
 import {
   ArrowLeft,
   Circle,
@@ -13,7 +13,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { PanelCommand, PanelState } from "../recording/messages.js";
-import { listRecordings } from "../storage/db.js";
+import type { RunCommand } from "../replay/messages.js";
+import { getRun, listRecordings, listRuns } from "../storage/db.js";
+import { runNoticeText } from "./run-text.js";
+import { RunDetail, RunForm, RunList } from "./runs.js";
 import { StepList } from "./timeline.js";
 import {
   endText,
@@ -22,14 +25,52 @@ import {
   noticeText,
   shortUrl,
 } from "./text.js";
-import { useTargetTab, useWorker, type Notice } from "./use-worker.js";
+import {
+  useTargetTab,
+  useWorker,
+  type Notice,
+  type RunChannel,
+} from "./use-worker.js";
 
 type Active = Extract<PanelState, { phase: "recording" | "review" }>;
-type Send = (command: PanelCommand) => void;
+type Send = (command: PanelCommand | RunCommand) => void;
+
+/** Runs listed per recording and in the library (older ones stay saved until deleted). */
+const shownRuns = 10;
 
 export function App(): ReactNode {
-  const { state, notice, send, dismiss } = useWorker();
+  const { state, notice, runs, send, dismiss, clearRejection } = useWorker();
   const [openId, setOpenId] = useState<string>();
+  const [openRunId, setOpenRunId] = useState<string>();
+  const [savedRuns, setSavedRuns] = useState<Run[]>([]);
+  const liveRun = runs.run;
+  const runActive = liveRun?.status === "running";
+
+  const reloadRuns = useCallback(() => {
+    listRuns().then(
+      (list) => {
+        setSavedRuns(list.runs);
+      },
+      () => {
+        setSavedRuns([]);
+      },
+    );
+  }, []);
+  useEffect(reloadRuns, [reloadRuns]);
+  // A run that starts is shown as it happens; its list entry is refreshed when it ends.
+  const liveId = liveRun?.id;
+  const liveStatus = liveRun?.status;
+  useEffect(() => {
+    if (liveId === undefined) return;
+    if (liveStatus === "running") setOpenRunId(liveId);
+    else reloadRuns();
+  }, [liveId, liveStatus, reloadRuns]);
+  useEffect(() => {
+    if (runs.notice?.code === "run_deleted") {
+      setOpenRunId(undefined);
+      reloadRuns();
+    }
+  }, [runs.notice, reloadRuns]);
   const [library, setLibrary] = useState<{
     recordings: Recording[];
     unreadable: number;
@@ -57,6 +98,17 @@ export function App(): ReactNode {
 
   let body: ReactNode;
   if (state === undefined) body = <p className="muted pad">Connecting…</p>;
+  else if (openRunId !== undefined)
+    body = (
+      <OpenRun
+        runId={openRunId}
+        live={liveRun?.id === openRunId ? liveRun : undefined}
+        send={send}
+        onBack={() => {
+          setOpenRunId(undefined);
+        }}
+      />
+    );
   else if (state.phase === "recording")
     body = <ActiveRecording state={state} send={send} />;
   else if (state.phase === "review")
@@ -67,11 +119,23 @@ export function App(): ReactNode {
     );
     body =
       open === undefined ? (
-        <Library library={library} send={send} onOpen={setOpenId} />
+        <Library
+          library={library}
+          send={send}
+          onOpen={setOpenId}
+          runs={savedRuns}
+          runActive={runActive}
+          onOpenRun={setOpenRunId}
+        />
       ) : (
         <Detail
           recording={open}
           send={send}
+          runs={savedRuns.filter((run) => run.recording.id === open.id)}
+          channel={runs}
+          runActive={runActive}
+          onOpenRun={setOpenRunId}
+          clearRejection={clearRejection}
           onBack={() => {
             setOpenId(undefined);
           }}
@@ -88,6 +152,20 @@ export function App(): ReactNode {
       </header>
       {notice !== undefined && (
         <NoticeBar notice={notice} onDismiss={dismiss} />
+      )}
+      {runs.notice !== undefined && (
+        <p
+          key={runs.notice.serial}
+          className={
+            runs.notice.code === "run_save_failed" ||
+            runs.notice.code === "run_delete_failed"
+              ? "notice notice-error"
+              : "notice"
+          }
+          role="status"
+        >
+          {runNoticeText[runs.notice.code]}
+        </p>
       )}
       <main className="app-main">{body}</main>
       <footer className="app-footer">
@@ -123,14 +201,20 @@ function NoticeBar({
   );
 }
 
-function RecordButton({ send }: { send: Send }): ReactNode {
+function RecordButton({
+  send,
+  runActive,
+}: {
+  send: Send;
+  runActive: boolean;
+}): ReactNode {
   const tab = useTargetTab();
   return (
     <div className="record-target">
       <button
         type="button"
         className="button primary"
-        disabled={tab === undefined || !tab.recordable}
+        disabled={tab === undefined || !tab.recordable || runActive}
         onClick={() => {
           if (tab !== undefined) send({ type: "start", tabId: tab.id });
         }}
@@ -152,17 +236,23 @@ function Library({
   library,
   send,
   onOpen,
+  runs,
+  runActive,
+  onOpenRun,
 }: {
   library:
     | { recordings: Recording[]; unreadable: number; failed: boolean }
     | undefined;
   send: Send;
   onOpen: (id: string) => void;
+  runs: readonly Run[];
+  runActive: boolean;
+  onOpenRun: (runId: string) => void;
 }): ReactNode {
   if (library === undefined) return <p className="muted pad">Loading…</p>;
   return (
     <section className="pad stack">
-      <RecordButton send={send} />
+      <RecordButton send={send} runActive={runActive} />
       {library.failed && (
         <p className="banner banner-error">Recordings could not be loaded.</p>
       )}
@@ -219,6 +309,64 @@ function Library({
           </ul>
         </>
       )}
+      {runs.length > 0 && (
+        <div>
+          <h2 className="section-title">Recent runs</h2>
+          <RunList
+            runs={runs}
+            limit={shownRuns}
+            showRecording
+            onOpen={onOpenRun}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A run: live from the worker while it runs, otherwise as saved. */
+function OpenRun({
+  runId,
+  live,
+  send,
+  onBack,
+}: {
+  runId: string;
+  live: Run | undefined;
+  send: Send;
+  onBack: () => void;
+}): ReactNode {
+  const [saved, setSaved] = useState<Run | "unreadable" | "missing">();
+  useEffect(() => {
+    if (live !== undefined) return;
+    let cancelled = false;
+    getRun(runId).then(
+      (run) => {
+        if (!cancelled) setSaved(run ?? "missing");
+      },
+      () => {
+        if (!cancelled) setSaved("unreadable");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [runId, live]);
+  const run = live ?? (typeof saved === "object" ? saved : undefined);
+  if (run !== undefined)
+    return <RunDetail run={run} send={send} onBack={onBack} />;
+  return (
+    <section className="pad stack">
+      <button type="button" className="link-button back" onClick={onBack}>
+        <ArrowLeft size={14} aria-hidden /> Back
+      </button>
+      <p className="muted">
+        {saved === undefined
+          ? "Loading…"
+          : saved === "missing"
+            ? "This run no longer exists."
+            : "This run could not be read."}
+      </p>
     </section>
   );
 }
@@ -414,12 +562,23 @@ function Review({ state, send }: { state: Active; send: Send }): ReactNode {
 function Detail({
   recording,
   send,
+  runs,
+  channel,
+  runActive,
+  onOpenRun,
+  clearRejection,
   onBack,
 }: {
   recording: Recording;
   send: Send;
+  runs: readonly Run[];
+  channel: RunChannel;
+  runActive: boolean;
+  onOpenRun: (runId: string) => void;
+  clearRejection: () => void;
   onBack: () => void;
 }): ReactNode {
+  useEffect(clearRejection, [recording.id, clearRejection]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const markers = recording.steps.filter(isMarker).length;
   return (
@@ -463,6 +622,21 @@ function Detail({
             ))}
           </ul>
         )}
+      </div>
+      <RunForm
+        recording={recording}
+        send={send}
+        busy={runActive}
+        rejection={channel.rejection}
+      />
+      <div>
+        <h3 className="subsection-title">Runs</h3>
+        <RunList
+          runs={runs}
+          limit={shownRuns}
+          showRecording={false}
+          onOpen={onOpenRun}
+        />
       </div>
       <div>
         <h3 className="subsection-title">Steps</h3>

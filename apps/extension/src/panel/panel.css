@@ -391,3 +391,51 @@ input:focus-visible {
 code {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
+
+/* Runs (M2) */
+.field textarea {
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 56px;
+  resize: vertical;
+}
+.field [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.field-error {
+  color: var(--danger);
+}
+.run-header {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.run-step-running {
+  background: var(--surface-alt);
+  border-radius: var(--radius);
+}
+.run-step-not_run .step-title,
+.run-step-pending .step-title {
+  color: var(--muted);
+}
+.ok {
+  color: #1a7f37;
+}
+.bad {
+  color: var(--danger);
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

@@ -1,4 +1,8 @@
-import type { InputDefinition, Step } from "@show-me-once/shared";
+import type {
+  InputDefinition,
+  Screenshot as ScreenshotRecord,
+  Step,
+} from "@show-me-once/shared";
 import {
   CornerDownLeft,
   Globe,
@@ -20,7 +24,7 @@ import {
   shortUrl,
 } from "./text.js";
 
-function StepIcon({ step }: { step: Step }): ReactNode {
+export function StepIcon({ step }: { step: Step }): ReactNode {
   const size = 16;
   switch (step.action.type) {
     case "click":
@@ -45,8 +49,15 @@ function StepIcon({ step }: { step: Step }): ReactNode {
 }
 
 /** A sanitized screenshot from local storage, with the target outlined. */
-function Screenshot({ step }: { step: Step }): ReactNode {
-  const { screenshot } = step;
+export function Screenshot({
+  screenshot,
+  load = getScreenshotBlob,
+  alt = "Page when this step was recorded (sensitive areas covered)",
+}: {
+  screenshot: ScreenshotRecord;
+  load?: (assetId: string) => Promise<Blob | undefined>;
+  alt?: string;
+}): ReactNode {
   const [url, setUrl] = useState<string>();
   const [expanded, setExpanded] = useState(false);
   const assetId =
@@ -56,7 +67,7 @@ function Screenshot({ step }: { step: Step }): ReactNode {
     if (assetId === undefined) return;
     let objectUrl: string | undefined;
     let cancelled = false;
-    void getScreenshotBlob(assetId).then((blob) => {
+    void load(assetId).then((blob) => {
       if (cancelled || blob === undefined) return;
       objectUrl = URL.createObjectURL(blob);
       setUrl(objectUrl);
@@ -65,7 +76,7 @@ function Screenshot({ step }: { step: Step }): ReactNode {
       cancelled = true;
       if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl);
     };
-  }, [assetId]);
+  }, [assetId, load]);
 
   if (screenshot.status === "omitted") {
     if (screenshot.reason === "not_applicable") return null;
@@ -87,10 +98,7 @@ function Screenshot({ step }: { step: Step }): ReactNode {
       }}
       aria-label={expanded ? "Collapse screenshot" : "Expand screenshot"}
     >
-      <img
-        src={url}
-        alt="Page when this step was recorded (sensitive areas covered)"
-      />
+      <img src={url} alt={alt} />
       {highlight !== null && (
         <span
           className="shot-highlight"
@@ -158,7 +166,7 @@ export function StepList({
                   {change.property} → {change.after ?? "removed"}
                 </p>
               ))}
-              <Screenshot step={step} />
+              <Screenshot screenshot={step.screenshot} />
             </div>
           </li>
         );
