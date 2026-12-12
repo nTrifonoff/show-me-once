@@ -42,7 +42,7 @@ import { applyRunEvent, createRun, type RunEvent } from "./run-state.js";
 /**
  * The worker side of runs: validates the request, holds the shared gate (one operation at a time,
  * recording included), opens the run's tab, brings it to the front, runs the executor and saves
- * every step before the next one starts. Used by the side panel now and by agent tools (M3).
+ * every step before the next one starts. Used by the side panel and by agent tools alike.
  *
  * Run values live in this module's memory for the duration of one run and are dropped when it
  * ends; they are never checkpointed, saved, logged or sent back. A worker restart therefore ends
@@ -55,6 +55,8 @@ export interface RunRequest {
   values: unknown;
   /** Window to open the run's tab in. */
   windowId: number;
+  /** Who asked: the side panel ("run") or an agent through the MCP bridge ("agent"). */
+  source: "run" | "agent";
 }
 
 export type RunOutcome =
@@ -77,8 +79,9 @@ type InputErrorCode =
 export interface Runner {
   /** Resolves once runs left running by a previous worker have been marked interrupted. */
   ready: Promise<void>;
-  run(request: RunRequest): Promise<RunOutcome>;
-  /** Stops the active run, if any. */
+  /** An aborted `signal` stops the run like the panel's Stop. */
+  run(request: RunRequest, signal?: AbortSignal): Promise<RunOutcome>;
+  /** Stops the active run (panel or agent), if any. */
   stop(): boolean;
 }
 
@@ -114,7 +117,10 @@ export function createRunner(deps: RunnerDeps): Runner {
     tooLarge: false,
   });
 
-  async function run(request: RunRequest): Promise<RunOutcome> {
+  async function run(
+    request: RunRequest,
+    signal?: AbortSignal,
+  ): Promise<RunOutcome> {
     await deps.recorderReady;
     await ready;
     let recording: Recording | "unreadable" | undefined;
@@ -143,8 +149,10 @@ export function createRunner(deps: RunnerDeps): Runner {
     const values = new Map(validation.values);
     try {
       const outcome = await deps.gate.run(
-        { tabId: -1, source: "run" },
-        (signal) => execute(target, startUrl, values, request.windowId, signal),
+        { tabId: -1, source: request.source },
+        (runSignal) =>
+          execute(target, startUrl, values, request.windowId, runSignal),
+        signal,
       );
       return outcome ?? rejected("busy");
     } finally {
@@ -199,6 +207,11 @@ export function createRunner(deps: RunnerDeps): Runner {
     }, keepAliveMs);
     let tabId: number | undefined;
     try {
+      // Stopped before it started (an agent request cancelled meanwhile): no tab is opened.
+      if (signal.aborted) {
+        await stopBeforeStart(record, "cancelled");
+        return { kind: "finished", run: current };
+      }
       try {
         const tab = await chrome.tabs.create({
           windowId,
@@ -220,8 +233,6 @@ export function createRunner(deps: RunnerDeps): Runner {
         await prepareForeground(runTab, signal, deps.foreground, {
           timeoutMs: deps.foregroundTimeoutMs,
           pending: deps.pendingForeground,
-          // The new tab is expected to load its start page; the executor verifies the page.
-          isUnchanged: () => true,
         });
       } catch (caught) {
         await stopBeforeStart(
@@ -335,7 +346,8 @@ export function createRunner(deps: RunnerDeps): Runner {
   }
 
   function stop(): boolean {
-    return deps.gate.active()?.source === "run" && deps.gate.abort();
+    const source = deps.gate.active()?.source;
+    return (source === "run" || source === "agent") && deps.gate.abort();
   }
 
   async function handleCommand(command: RunCommand): Promise<void> {
@@ -345,6 +357,7 @@ export function createRunner(deps: RunnerDeps): Runner {
           recordingId: command.recordingId,
           values: command.values,
           windowId: command.windowId,
+          source: "run",
         });
         if (outcome.kind === "rejected")
           send({

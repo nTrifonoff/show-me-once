@@ -1,5 +1,6 @@
 // Loopback WebSocket bridge to the extension: upgrade checks, mutual HMAC handshake, heartbeat
-// timeout and exactly one pending request. Never resends a request.
+// timeout, the extension's current tool catalog and exactly one pending request. Never resends a
+// request.
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
@@ -10,9 +11,8 @@ import {
   proofMatches,
   protocolVersion,
   randomNonce,
-  toolName,
-  type AgentRunResult,
-  type RejectionReason,
+  type AgentOutcome,
+  type CatalogEntry,
 } from "./protocol.js";
 
 export const bridgePath = "/bridge";
@@ -25,18 +25,18 @@ export interface BridgeOptions {
   allowedOrigin: string;
   handshakeTimeoutMs: number;
   idleTimeoutMs: number;
-  requestTimeoutMs: number;
-  /** How long a call waits for the extension to (re)connect before reporting it unavailable. */
+  /** How long a call waits for the extension's catalog after a (re)connect before giving up. */
   connectWaitMs: number;
   /** Fixed diagnostic strings only; never tokens, input text or page data. */
   log: (message: string) => void;
+  /** The catalog was replaced or dropped (connection closed). */
+  onCatalogChange?: () => void;
 }
 
 export const defaultTimeouts = {
   handshakeTimeoutMs: 5000,
   // The extension pings every 20 s.
   idleTimeoutMs: 60_000,
-  requestTimeoutMs: 60_000,
   // Covers the extension's reconnect backoff (at most 10 s while its service worker runs).
   connectWaitMs: 15_000,
 } as const;
@@ -47,32 +47,40 @@ export type UnavailableReason =
   | "not_paired"
   | "extension_not_connected"
   | "busy"
-  | "cancelled";
+  | "cancelled"
+  | "catalog_too_large";
 
 /**
  * - unavailable: nothing was sent to the extension.
- * - rejected: the extension refused the request; nothing was executed.
- * - run: the extension's allowlisted run result.
- * - interrupted: the request was sent, but its outcome was not observed. The action may or may
- *   not have happened, and execution may still be finishing in the extension.
+ * - the extension's outcome (rejected, run or error), as validated.
+ * - interrupted: the request was sent, but its outcome was not observed. The run may or may not
+ *   have started, and may still be finishing in the extension.
  */
 export type CallOutcome =
-  | {
-      kind: "unavailable";
-      reason: UnavailableReason;
-    }
-  | { kind: "rejected"; reason: RejectionReason }
-  | { kind: "run"; result: AgentRunResult }
+  | { kind: "unavailable"; reason: UnavailableReason }
+  | AgentOutcome
   | {
       kind: "interrupted";
       reason: "bridge_disconnected" | "timeout" | "cancelled";
     };
 
+/** The connected extension's catalog; null when its library does not fit into one message. */
+export type Catalog = readonly CatalogEntry[] | null;
+
 export interface Bridge {
   readonly listening: Promise<ListenState>;
   readonly port: () => number | undefined;
   isConnected(): boolean;
-  call(text: string, signal?: AbortSignal): Promise<CallOutcome>;
+  /** The current catalog; undefined while no extension is connected. Never stale. */
+  catalog(): Catalog | undefined;
+  /** Waits (up to connectWaitMs, or until aborted) for a catalog when there is none yet. */
+  waitForCatalog(signal?: AbortSignal): Promise<Catalog | undefined>;
+  call(
+    recordingId: string,
+    args: Readonly<Record<string, string>>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<CallOutcome>;
   close(): Promise<void>;
 }
 
@@ -96,7 +104,14 @@ export function createBridge(options: BridgeOptions): Bridge {
   let boundPort: number | undefined;
   let active: WebSocket | undefined;
   let pending: Pending | undefined;
-  const connectionWaiters = new Set<() => void>();
+  /** Belongs to `active`; dropped with it, so a closed connection's catalog is never offered. */
+  let catalog: Catalog | undefined;
+  const catalogWaiters = new Set<() => void>();
+  const setCatalog = (next: Catalog | undefined): void => {
+    if (JSON.stringify(next) === JSON.stringify(catalog)) return;
+    catalog = next;
+    options.onCatalogChange?.();
+  };
 
   const wss = new WebSocketServer({
     host: options.host,
@@ -217,10 +232,10 @@ export function createBridge(options: BridgeOptions): Bridge {
             log("replaced previous extension connection");
             previous.close(closeCodes.replaced, "replaced");
           }
+          setCatalog(undefined);
           refreshIdle();
           send(socket, { type: "ready" });
           log("extension connected");
-          for (const notify of connectionWaiters) notify();
           return;
         }
         case "ready":
@@ -228,6 +243,13 @@ export function createBridge(options: BridgeOptions): Bridge {
           switch (message.type) {
             case "ping":
               send(socket, { type: "pong" });
+              return;
+            case "catalog":
+              if (active !== socket) return;
+              if (message.recordings === null)
+                log("the extension's library is too large to offer as tools");
+              setCatalog(message.recordings);
+              for (const notify of catalogWaiters) notify();
               return;
             case "result":
               if (pending?.id === message.id && pending.socket === socket)
@@ -247,6 +269,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       clearTimeout(idleTimer);
       if (active === socket) {
         active = undefined;
+        setCatalog(undefined);
         log("extension disconnected");
       }
       if (pending?.socket === socket)
@@ -255,16 +278,19 @@ export function createBridge(options: BridgeOptions): Bridge {
     socket.on("error", () => undefined);
   });
 
+  /** Sends only to the connection the caller's catalog came from (callers wait for it first). */
   async function call(
-    text: string,
+    recordingId: string,
+    args: Readonly<Record<string, string>>,
+    timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<CallOutcome> {
     const state = await listening;
     if (state !== "listening") return { kind: "unavailable", reason: state };
-    const socket = active ?? (await waitForConnection(signal));
     // Checked first: a call cancelled while waiting must never be sent once a connection appears.
     if (signal?.aborted === true)
       return { kind: "unavailable", reason: "cancelled" };
+    const socket = active;
     if (socket === undefined)
       return { kind: "unavailable", reason: "extension_not_connected" };
     if (pending !== undefined) return { kind: "unavailable", reason: "busy" };
@@ -282,7 +308,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       const timer = setTimeout(() => {
         cancelRemote();
         finish({ kind: "interrupted", reason: "timeout" });
-      }, options.requestTimeoutMs);
+      }, timeoutMs);
       const finish = (outcome: CallOutcome): void => {
         if (pending?.id !== id) return;
         pending = undefined;
@@ -292,29 +318,35 @@ export function createBridge(options: BridgeOptions): Bridge {
       };
       pending = { id, socket, finish };
       signal?.addEventListener("abort", onAbort, { once: true });
-      send(socket, { type: "run", id, tool: toolName, args: { text } });
+      send(socket, { type: "run", id, recordingId, args });
     });
   }
 
   /** Nothing is sent while waiting. */
-  function waitForConnection(
+  async function waitForCatalog(
     signal?: AbortSignal,
-  ): Promise<WebSocket | undefined> {
+  ): Promise<Catalog | undefined> {
+    if (
+      (await listening) !== "listening" ||
+      catalog !== undefined ||
+      signal?.aborted === true
+    )
+      return catalog;
     return new Promise((resolve) => {
       const done = (): void => {
         clearTimeout(timer);
-        connectionWaiters.delete(done);
+        catalogWaiters.delete(done);
         signal?.removeEventListener("abort", done);
-        resolve(active);
+        resolve(catalog);
       };
       const timer = setTimeout(done, options.connectWaitMs);
-      connectionWaiters.add(done);
+      catalogWaiters.add(done);
       signal?.addEventListener("abort", done, { once: true });
     });
   }
 
   async function close(): Promise<void> {
-    for (const notify of connectionWaiters) notify();
+    for (const notify of catalogWaiters) notify();
     pending?.finish({ kind: "interrupted", reason: "bridge_disconnected" });
     for (const client of wss.clients) client.terminate();
     await new Promise<void>((resolve) => {
@@ -328,6 +360,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     listening,
     port: () => boundPort,
     isConnected: () => active !== undefined,
+    catalog: () => catalog,
+    waitForCatalog,
     call,
     close,
   };

@@ -6,8 +6,10 @@ import WebSocket from "ws";
 import {
   createBridgeClient,
   maxLedgerIds,
+  type AgentRunRequest,
   type BridgeClient,
   type BridgeStatus,
+  type CatalogState,
   type OpenSocket,
   type RequestLedger,
   type SocketHandlers,
@@ -15,7 +17,6 @@ import {
 import {
   computeProof,
   verifyProof,
-  type ExecutionOutcome,
 } from "../../apps/extension/src/bridge/protocol.js";
 import { createRunGate } from "../../apps/extension/src/run-gate.js";
 import { createBridge, type Bridge } from "../../apps/mcp-server/src/bridge.js";
@@ -23,17 +24,42 @@ import {
   computeProof as serverProof,
   randomNonce,
 } from "../../apps/mcp-server/src/protocol.js";
+import type {
+  AgentOutcome,
+  CatalogEntry,
+} from "../../packages/shared/src/bridge.js";
 
 const origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 const fakeText = "FAKE-input-value-91c2";
-const completed: ExecutionOutcome = {
+const recordingId = "3b0e5d0c-58f4-4c1e-9b7a-1d2c3e4f5a6b";
+const runId = "9f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b";
+const completed: AgentOutcome = {
   kind: "run",
-  result: {
+  run: {
+    runId,
     status: "completed",
-    steps: [{ index: 0, action: "replaceText", status: "passed" }],
-    durationMs: 4,
+    steps: { total: 1, passed: 1 },
+    stop: null,
   },
 };
+const entry: CatalogEntry = {
+  recordingId,
+  name: "Greeting",
+  origin: "http://127.0.0.1:4178",
+  steps: 1,
+  inputs: [
+    {
+      id: "in_00000001",
+      name: "greeting",
+      label: "Greeting",
+      multiline: false,
+      maxLength: null,
+    },
+  ],
+};
+/** The server's call for the fake recording with a fake value. */
+const call = (bridge: Bridge) =>
+  bridge.call(recordingId, { greeting: fakeText }, 5000);
 
 type Message = Record<string, unknown>;
 
@@ -78,30 +104,40 @@ function memoryLedger(delayMs = 0): RequestLedger & { ids: string[] } {
 interface Harness {
   client: BridgeClient;
   statuses: BridgeStatus[];
+  /** The values each executed request carried. */
   executions: string[];
+  catalogs: CatalogState[];
   setToken(token: string): void;
+  setLibrary(entries: CatalogEntry[]): void;
 }
 
 function startClient(options: {
   token: string;
   port: number;
   openSocket: OpenSocket;
-  execute?: (text: string, signal: AbortSignal) => Promise<ExecutionOutcome>;
+  execute?: (
+    request: AgentRunRequest,
+    signal: AbortSignal,
+  ) => Promise<AgentOutcome>;
   ledger?: RequestLedger;
 }): Harness {
   let token = options.token;
+  let library = [entry];
   const statuses: BridgeStatus[] = [];
   const executions: string[] = [];
+  const catalogs: CatalogState[] = [];
   const client = createBridgeClient({
     url: `ws://127.0.0.1:${String(options.port)}/bridge`,
     openSocket: options.openSocket,
     loadToken: () => Promise.resolve(token),
     ledger: options.ledger ?? memoryLedger(),
-    execute: (text, signal) => {
-      executions.push(text);
-      return options.execute?.(text, signal) ?? Promise.resolve(completed);
+    execute: (request, signal) => {
+      executions.push(request.args.greeting ?? "");
+      return options.execute?.(request, signal) ?? Promise.resolve(completed);
     },
+    loadCatalog: () => Promise.resolve(library),
     onStatus: (status) => statuses.push(status),
+    onCatalog: (state) => catalogs.push(state),
     log: (message) => logs.push(message),
     timing: {
       handshakeTimeoutMs: 1000,
@@ -118,8 +154,12 @@ function startClient(options: {
     client,
     statuses,
     executions,
+    catalogs,
     setToken: (next) => {
       token = next;
+    },
+    setLibrary: (entries) => {
+      library = entries;
     },
   };
 }
@@ -195,7 +235,6 @@ async function startServer(token: string, port = 0): Promise<Bridge> {
     allowedOrigin: origin,
     handshakeTimeoutMs: 1000,
     idleTimeoutMs: 5000,
-    requestTimeoutMs: 5000,
     connectWaitMs: 2000,
     log: (message) => logs.push(message),
   });
@@ -213,30 +252,35 @@ function gatedExecutor() {
     finishCleanup: (): void => undefined,
   };
   const execute = async (
-    _text: string,
+    _request: AgentRunRequest,
     signal: AbortSignal,
-  ): Promise<ExecutionOutcome> =>
+  ): Promise<AgentOutcome> =>
     (await gate.run(
       "agent",
       (runSignal) =>
-        new Promise<ExecutionOutcome>((resolve) => {
+        new Promise<AgentOutcome>((resolve) => {
           runSignal.addEventListener("abort", () => {
             state.aborted = true;
             state.finishCleanup = () => {
               resolve({
                 kind: "run",
-                result: {
-                  status: "stopped",
-                  steps: [],
-                  stop: { stepIndex: 0, reason: "cancelled", dispatch: "none" },
-                  durationMs: 1,
+                run: {
+                  runId,
+                  status: "cancelled",
+                  steps: { total: 1, passed: 0 },
+                  stop: {
+                    stepIndex: 0,
+                    reason: "cancelled",
+                    dispatch: "none",
+                    detail: null,
+                  },
                 },
               });
             };
           });
         }),
       signal,
-    )) ?? { kind: "rejected", reason: "busy" };
+    )) ?? { kind: "rejected", reason: "busy", inputErrors: [] };
   return { state, execute };
 }
 
@@ -250,8 +294,48 @@ describe("extension client with the real server", () => {
       openSocket: wsOpenSocket,
     });
     await lastStatus(harness, "connected");
-    expect(await bridge.call(fakeText)).toEqual(completed);
+    expect(await bridge.waitForCatalog()).toEqual([entry]);
+    expect(await call(bridge)).toEqual(completed);
     expect(harness.executions).toEqual([fakeText]);
+  });
+
+  it("publishes the library after connecting and after every change; a library too large for one message is offered as none", async () => {
+    const token = disposableToken();
+    const bridge = await startServer(token);
+    const harness = startClient({
+      token,
+      port: bridge.port() ?? 0,
+      openSocket: wsOpenSocket,
+    });
+    expect(await bridge.waitForCatalog()).toEqual([entry]);
+    const second = { ...entry, recordingId: crypto.randomUUID(), inputs: [] };
+    harness.setLibrary([entry, second]);
+    harness.client.publishCatalog();
+    await vi.waitFor(() => {
+      expect(bridge.catalog()).toEqual([entry, second]);
+    });
+    // 300 entries of 100 inputs each cannot fit into one 64 KiB frame.
+    const inputs = Array.from({ length: 100 }, (_, i) => ({
+      ...entry.inputs[0],
+      id: `in_${String(i).padStart(8, "0")}`,
+      name: `field_${String(i)}`,
+      label: "L".repeat(120),
+      multiline: false,
+      maxLength: null,
+    }));
+    harness.setLibrary(
+      Array.from({ length: 300 }, () => ({
+        ...entry,
+        recordingId: crypto.randomUUID(),
+        inputs,
+      })),
+    );
+    harness.client.publishCatalog();
+    await vi.waitFor(() => {
+      expect(bridge.catalog()).toBeNull();
+    });
+    expect(harness.catalogs).toEqual([1, 2, "too_large"]);
+    expect(bridge.isConnected()).toBe(true);
   });
 
   it("refuses a server holding another token (e.g. the old token after a pairing reset); nothing executes", async () => {
@@ -264,10 +348,11 @@ describe("extension client with the real server", () => {
     await vi.waitFor(() => {
       expect(harness.statuses).toContain("auth_failed");
     });
-    expect(await bridge.call(fakeText)).toEqual({
+    expect(await call(bridge)).toEqual({
       kind: "unavailable",
       reason: "extension_not_connected",
     });
+    expect(bridge.catalog()).toBeUndefined();
     expect(harness.executions).toEqual([]);
   });
 
@@ -282,14 +367,14 @@ describe("extension client with the real server", () => {
       execute,
     });
     await lastStatus(harness, "connected");
-    const call = bridge.call(fakeText);
+    const pending = call(bridge);
     await vi.waitFor(() => {
       expect(harness.executions).toHaveLength(1);
     });
 
     harness.setToken(disposableToken());
     harness.client.reconnect();
-    expect(await call).toEqual({
+    expect(await pending).toEqual({
       kind: "interrupted",
       reason: "bridge_disconnected",
     });
@@ -323,12 +408,12 @@ describe("extension client with the real server", () => {
       execute,
     });
     await lastStatus(harness, "connected");
-    const call = first.call(fakeText);
+    const pending = call(first);
     await vi.waitFor(() => {
       expect(harness.executions).toHaveLength(1);
     });
     await first.close();
-    expect(await call).toEqual({
+    expect(await pending).toEqual({
       kind: "interrupted",
       reason: "bridge_disconnected",
     });
@@ -342,6 +427,8 @@ describe("extension client with the real server", () => {
       expect(second.isConnected()).toBe(true);
     });
     await lastStatus(harness, "connected");
+    // The restarted server gets the catalog again, and no request.
+    expect(await second.waitForCatalog()).toEqual([entry]);
     await settle();
     expect(harness.executions).toHaveLength(1);
   });
@@ -407,7 +494,7 @@ async function serveHandshake(fake: FakeSocket, token: string): Promise<void> {
   const clientNonce = String(hello.clientNonce);
   const serverNonce = randomNonce();
   fake.deliver({
-    v: 1,
+    v: 2,
     type: "challenge",
     serverNonce,
     serverProof: serverProof(token, "server", clientNonce, serverNonce),
@@ -416,15 +503,15 @@ async function serveHandshake(fake: FakeSocket, token: string): Promise<void> {
   expect(auth.clientProof).toBe(
     serverProof(token, "client", clientNonce, serverNonce),
   );
-  fake.deliver({ v: 1, type: "ready" });
+  fake.deliver({ v: 2, type: "ready" });
 }
 
 const runRequest = (id: string): Message => ({
-  v: 1,
+  v: 2,
   type: "run",
   id,
-  tool: "spike_fill_name",
-  args: { text: fakeText },
+  recordingId,
+  args: { greeting: fakeText },
 });
 
 async function connectedFake(
@@ -499,7 +586,7 @@ describe("client lifecycle races", () => {
     let aborted = false;
     let release = (): void => undefined;
     const { harness, fake, sockets, token } = await connectedFake({
-      execute: (_text, signal) =>
+      execute: (_request, signal) =>
         new Promise((resolve) => {
           signal.addEventListener("abort", () => {
             aborted = true;
@@ -530,11 +617,21 @@ describe("client lifecycle races", () => {
   it("closes on malformed, unsupported, oversized or out-of-phase server messages without executing", async () => {
     const cases: [unknown, number][] = [
       ["not json", 4400],
-      [{ v: 2, type: "pong" }, 4426],
+      [{ v: 1, type: "pong" }, 4426],
+      [
+        {
+          v: 2,
+          type: "run",
+          id: crypto.randomUUID(),
+          tool: "spike_fill_name",
+          args: { text: fakeText },
+        },
+        4400,
+      ],
       ["x".repeat(65 * 1024), 4400],
       [
         {
-          v: 1,
+          v: 2,
           type: "challenge",
           serverNonce: randomNonce(),
           serverProof: randomNonce(),
@@ -587,7 +684,7 @@ describe("client lifecycle races", () => {
     const hello = await fake.nextSent();
     const serverNonce = randomNonce();
     fake.deliver({
-      v: 1,
+      v: 2,
       type: "challenge",
       serverNonce,
       serverProof: serverProof(
@@ -617,10 +714,14 @@ describe("request deduplication", () => {
     });
     expect(harness.executions).toHaveLength(1);
     expect(fake.sent.filter((m) => m.type === "result")).toContainEqual({
-      v: 1,
+      v: 2,
       type: "result",
       id,
-      outcome: { kind: "rejected", reason: "duplicate_request" },
+      outcome: {
+        kind: "rejected",
+        reason: "duplicate_request",
+        inputErrors: [],
+      },
     });
     harness.client.stop();
 

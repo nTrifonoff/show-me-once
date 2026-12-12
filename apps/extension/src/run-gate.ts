@@ -1,5 +1,5 @@
 /**
- * The single execution gate shared by the spike page and the agent bridge. A task runs only when
+ * The single execution gate shared by recording, replays (panel and agent) and the spike page. A task runs only when
  * no other task is active; the gate is held until the task itself returns (for runSteps: after its
  * cancellation and cleanup path), never just until it is asked to stop.
  */

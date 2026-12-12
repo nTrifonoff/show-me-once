@@ -1,13 +1,15 @@
 // Extension side of the loopback bridge: connects out to the local MCP server, authenticates it and
-// itself (mutual HMAC), keeps the connection alive, and hands run requests to the injected executor.
-// A closed connection aborts its run; results of a closed connection are dropped, never resent.
+// itself (mutual HMAC), keeps the connection alive, publishes the tool catalog, and hands run
+// requests to the injected executor. A closed connection aborts its run; results of a closed
+// connection are dropped, never resent.
+import type { AgentOutcome, CatalogEntry } from "@show-me-once/shared";
 import {
   computeProof,
+  maxMessageBytes,
   parseServerMessage,
   protocolVersion,
   randomToken,
   verifyProof,
-  type ExecutionOutcome,
 } from "./protocol.js";
 
 export interface SocketHandlers {
@@ -36,6 +38,15 @@ export interface RequestLedger {
   save(ids: readonly string[]): Promise<void>;
 }
 
+export interface AgentRunRequest {
+  recordingId: string;
+  /** Values by input name, untrusted: validated against the recording before anything runs. */
+  args: Readonly<Record<string, string>>;
+}
+
+/** What the server was last told: the number of tools, or that the library did not fit. */
+export type CatalogState = number | "too_large";
+
 export interface BridgeClientDeps {
   url: string;
   openSocket: OpenSocket;
@@ -43,8 +54,11 @@ export interface BridgeClientDeps {
   /** Request ids already accepted; bounded. Survives service-worker restarts when backed by storage.session. */
   ledger: RequestLedger;
   /** Must not resolve before the run has finished its cancellation and cleanup path. */
-  execute(text: string, signal: AbortSignal): Promise<ExecutionOutcome>;
+  execute(request: AgentRunRequest, signal: AbortSignal): Promise<AgentOutcome>;
+  /** The current library as catalog entries. */
+  loadCatalog(): Promise<CatalogEntry[]>;
   onStatus(status: BridgeStatus): void;
+  onCatalog(state: CatalogState): void;
   /** Fixed diagnostic strings only. */
   log(message: string): void;
   timing: BridgeTiming;
@@ -82,6 +96,8 @@ export interface BridgeClient {
   /** Drops the current connection (aborting its run) and connects again, e.g. after a token change. */
   reconnect(): void;
   stop(): void;
+  /** Sends the current catalog, if connected; call after the library changed. */
+  publishCatalog(): void;
 }
 
 interface Connection {
@@ -104,6 +120,31 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
   let attempt = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let reservations: Promise<unknown> = Promise.resolve();
+  /** Publications in order, each reading the library anew, so the last one sent is current. */
+  let publications: Promise<void> = Promise.resolve();
+
+  function publishCatalog(): void {
+    publications = publications
+      .then(async () => {
+        const connection = current;
+        if (connection?.phase !== "ready") return;
+        const recordings = await deps.loadCatalog();
+        if (current !== connection) return;
+        const fits =
+          new TextEncoder().encode(
+            JSON.stringify({ v: protocolVersion, type: "catalog", recordings }),
+          ).length <= maxMessageBytes;
+        // Never a truncated list: a library that does not fit is offered as no tools at all.
+        send(connection, {
+          type: "catalog",
+          recordings: fits ? recordings : null,
+        });
+        deps.onCatalog(fits ? recordings.length : "too_large");
+      })
+      .catch(() => {
+        deps.log("could not publish the catalog");
+      });
+  }
 
   /** Check-and-reserve a request id before executing. Chained, so two requests never interleave. */
   function reserve(id: string): Promise<boolean> {
@@ -265,6 +306,7 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
         attempt = 0;
         startHeartbeat(connection);
         deps.onStatus("connected");
+        publishCatalog();
         return;
       case "ready":
         switch (message.type) {
@@ -272,7 +314,10 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
             clearTimeout(connection.pongTimer);
             return;
           case "run":
-            await acceptRun(connection, message.id, message.text);
+            await acceptRun(connection, message.id, {
+              recordingId: message.recordingId,
+              args: message.args,
+            });
             return;
           case "cancel":
             if (connection.run?.id === message.id)
@@ -293,15 +338,19 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
   async function acceptRun(
     connection: Connection,
     id: string,
-    text: string,
+    request: AgentRunRequest,
   ): Promise<void> {
-    const reply = (outcome: ExecutionOutcome): void => {
+    const reply = (outcome: AgentOutcome): void => {
       if (current === connection)
         send(connection, { type: "result", id, outcome });
       else deps.log("dropped a result: its connection is closed");
     };
     if (!(await reserve(id))) {
-      reply({ kind: "rejected", reason: "duplicate_request" });
+      reply({
+        kind: "rejected",
+        reason: "duplicate_request",
+        inputErrors: [],
+      });
       return;
     }
     // The connection may have closed while the id was being reserved: never run for a gone requester.
@@ -310,22 +359,14 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
       return;
     }
     if (connection.run !== undefined) {
-      reply({ kind: "rejected", reason: "busy" });
+      reply({ kind: "rejected", reason: "busy", inputErrors: [] });
       return;
     }
     const controller = new AbortController();
     connection.run = { id, controller };
     void deps
-      .execute(text, controller.signal)
-      .catch((): ExecutionOutcome => ({
-        kind: "run",
-        result: {
-          status: "failed",
-          steps: [],
-          failure: "internal_error",
-          durationMs: 0,
-        },
-      }))
+      .execute(request, controller.signal)
+      .catch((): AgentOutcome => ({ kind: "error" }))
       .then((outcome) => {
         if (connection.run?.id === id) connection.run = undefined;
         reply(outcome);
@@ -378,5 +419,6 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
       connect();
     },
     stop,
+    publishCatalog,
   };
 }

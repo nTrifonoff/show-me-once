@@ -1,4 +1,4 @@
-import { runSchema } from "@show-me-once/shared";
+import { runInputErrors, runSchema } from "@show-me-once/shared";
 import { z } from "zod";
 
 /**
@@ -33,15 +33,6 @@ export const runRejections = [
   "storage_failed",
 ] as const;
 export type RunRejection = (typeof runRejections)[number];
-
-export const runInputErrors = [
-  "missing",
-  "unexpected",
-  "not_string",
-  "too_long",
-  "multiline",
-  "control_characters",
-] as const;
 
 export const runNoticeCodes = [
   "run_saved_late",

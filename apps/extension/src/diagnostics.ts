@@ -1,4 +1,4 @@
-// Local, sanitized run and authorization diagnostics (M0b investigation). Kept in the extension
+// Local, sanitized diagnostics of spike-page runs (M0b investigation). Kept in the extension
 // (chrome.storage.session, shown on the spike page) and never sent to the agent or the MCP server.
 // Built only from fixed vocabularies: command methods and input event types (never parameters),
 // outcomes, stop reasons and dispatch states. Stop details are omitted: they can carry Chrome error text.
@@ -13,7 +13,7 @@ import type {
 import type { DispatchState, StopReason } from "./cdp/stop.js";
 
 export const maxDiagnostics = 20;
-/** Long agent runs poll for up to 40 s; keeps each record (and the 20-record buffer) small. */
+/** Keeps each record (and the 20-record buffer) small. */
 export const maxCommandsPerRun = 200;
 
 export interface VisibilitySnapshot {
@@ -37,7 +37,7 @@ export interface CommandSummary {
 export interface RunDiagnostic {
   type: "run";
   at: string;
-  source: "page" | "agent";
+  source: "page";
   tabId: number;
   status: RunResult["status"];
   durationMs: number;
@@ -58,26 +58,7 @@ export interface RunDiagnostic {
   visibilityAfter?: VisibilitySnapshot;
 }
 
-export type AuthorizationEvent =
-  | "granted"
-  | "refused_page_mismatch"
-  | "refused_target_changed"
-  | "revoked_loading"
-  | "revoked_url_changed"
-  | "revoked_tab_removed"
-  | "revoked_by_user"
-  | "revoked_page_mismatch_before_run"
-  | "agent_run_rejected_no_target_tab";
-
-export interface AuthorizationDiagnostic {
-  type: "authorization";
-  at: string;
-  /** Absent when no tab is involved (no authorized tab). */
-  tabId?: number;
-  event: AuthorizationEvent;
-}
-
-export type Diagnostic = RunDiagnostic | AuthorizationDiagnostic;
+export type Diagnostic = RunDiagnostic;
 
 export interface RunContext {
   source: RunDiagnostic["source"];
@@ -179,8 +160,7 @@ export function appendDiagnostic(
 ): Diagnostic[] {
   const items: unknown[] = Array.isArray(existing) ? existing : [];
   const kept = items.filter(
-    (item): item is Diagnostic =>
-      isRecord(item) && (item.type === "run" || item.type === "authorization"),
+    (item): item is Diagnostic => isRecord(item) && item.type === "run",
   );
   return [...kept, diagnostic].slice(-maxDiagnostics);
 }

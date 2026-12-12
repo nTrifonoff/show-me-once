@@ -1,30 +1,59 @@
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import WebSocket from "ws";
 import {
   closeCodes,
   createBridge,
   type Bridge,
   type BridgeOptions,
 } from "./bridge.js";
-import { computeProof, randomNonce } from "./protocol.js";
+import { randomNonce } from "./protocol.js";
+import {
+  authenticated,
+  connect,
+  field,
+  handshake,
+  origin,
+  peer,
+  settle,
+  token,
+} from "./testing.js";
 
 // Disposable credentials and fake input values only.
-const token = randomNonce();
 const fakeText = "FAKE-input-value-7f3a";
-const origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+const recordingId = "3b0e5d0c-58f4-4c1e-9b7a-1d2c3e4f5a6b";
 const completed = {
   kind: "run",
-  result: {
+  run: {
+    runId: "9f1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b",
     status: "completed",
-    steps: [{ index: 0, action: "replaceText", status: "passed" }],
-    durationMs: 5,
+    steps: { total: 1, passed: 1 },
+    stop: null,
   },
 } as const;
+const entry = {
+  recordingId,
+  name: "Greeting",
+  origin: "http://127.0.0.1:4178",
+  steps: 1,
+  inputs: [
+    {
+      id: "in_00000001",
+      name: "greeting",
+      label: "Greeting",
+      multiline: false,
+      maxLength: null,
+    },
+  ],
+};
 
 const logs: string[] = [];
 let bridges: Bridge[] = [];
+let catalogChanges = 0;
+
+/** A call for the fake recording with a fake value. */
+const call = (bridge: Bridge, signal?: AbortSignal, timeoutMs = 2000) =>
+  bridge.call(recordingId, { greeting: fakeText }, timeoutMs, signal);
 
 async function startBridge(
   overrides: Partial<BridgeOptions> = {},
@@ -36,9 +65,11 @@ async function startBridge(
     allowedOrigin: origin,
     handshakeTimeoutMs: 1000,
     idleTimeoutMs: 5000,
-    requestTimeoutMs: 2000,
     connectWaitMs: 300,
     log: (message) => logs.push(message),
+    onCatalogChange: () => {
+      catalogChanges += 1;
+    },
     ...overrides,
   });
   bridges.push(bridge);
@@ -54,110 +85,8 @@ afterEach(async () => {
   await Promise.all(bridges.map((bridge) => bridge.close()));
   bridges = [];
   logs.length = 0;
+  catalogChanges = 0;
 });
-
-type Message = Record<string, unknown>;
-
-interface Peer {
-  socket: WebSocket;
-  next(): Promise<Message>;
-  /** Messages received but not yet taken with next(). */
-  unread(): Message[];
-  send(message: unknown): void;
-  closeCode: Promise<number>;
-}
-
-function connect(
-  bridge: Bridge,
-  options: { origin?: string | null; path?: string; host?: string } = {},
-): WebSocket {
-  const headers: Record<string, string> = {};
-  if (options.host !== undefined) headers.host = options.host;
-  const requestOrigin =
-    options.origin === undefined ? origin : (options.origin ?? undefined);
-  return new WebSocket(
-    `ws://127.0.0.1:${String(bridge.port())}${options.path ?? "/bridge"}`,
-    requestOrigin === undefined
-      ? { headers }
-      : { headers, origin: requestOrigin },
-  );
-}
-
-function peer(socket: WebSocket): Peer {
-  const queue: Message[] = [];
-  const waiters: ((message: Message) => void)[] = [];
-  socket.on("message", (data) => {
-    // ws delivers frames as a Buffer by default.
-    const message = JSON.parse((data as Buffer).toString("utf8")) as Message;
-    const waiter = waiters.shift();
-    if (waiter === undefined) queue.push(message);
-    else waiter(message);
-  });
-  socket.on("error", () => undefined);
-  const closeCode = new Promise<number>((resolve) => {
-    socket.on("close", (code) => {
-      resolve(code);
-    });
-  });
-  return {
-    socket,
-    next: () => {
-      const message = queue.shift();
-      return message === undefined
-        ? new Promise((resolve) => waiters.push(resolve))
-        : Promise.resolve(message);
-    },
-    unread: () => [...queue],
-    send: (message) => {
-      socket.send(
-        typeof message === "string" ? message : JSON.stringify(message),
-      );
-    },
-    closeCode,
-  };
-}
-
-const field = (message: Message, key: string): string => {
-  const value = message[key];
-  if (typeof value !== "string") throw new Error(`missing ${key}`);
-  return value;
-};
-
-/** Plays the extension's side of the handshake with `clientToken`. */
-async function handshake(
-  bridge: Bridge,
-  clientToken = token,
-): Promise<{ peer: Peer; ready: Message }> {
-  const p = peer(connect(bridge));
-  await once(p.socket, "open");
-  const clientNonce = randomNonce();
-  p.send({ v: 1, type: "hello", clientNonce });
-  const challenge = await p.next();
-  const serverNonce = field(challenge, "serverNonce");
-  // The server proves it holds the token before the client reveals anything.
-  expect(field(challenge, "serverProof")).toBe(
-    computeProof(token, "server", clientNonce, serverNonce),
-  );
-  p.send({
-    v: 1,
-    type: "auth",
-    clientProof: computeProof(clientToken, "client", clientNonce, serverNonce),
-  });
-  const ready = await Promise.race([
-    p.next(),
-    p.closeCode.then((code) => ({ closed: code })),
-  ]);
-  return { peer: p, ready };
-}
-
-async function authenticated(bridge: Bridge): Promise<Peer> {
-  const { peer: p, ready } = await handshake(bridge);
-  expect(ready).toEqual({ v: 1, type: "ready" });
-  return p;
-}
-
-const settle = (ms = 150): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("upgrade checks", () => {
   it("rejects missing or wrong origins, other hosts and other paths before any WebSocket traffic", async () => {
@@ -202,10 +131,10 @@ describe("mutual authentication", () => {
   it("closes a connection that sends anything but hello and auth first", async () => {
     const bridge = await startBridge();
     for (const message of [
-      { v: 1, type: "ping" },
-      { v: 1, type: "auth", clientProof: randomNonce() },
+      { v: 2, type: "ping" },
+      { v: 2, type: "auth", clientProof: randomNonce() },
       {
-        v: 1,
+        v: 2,
         type: "result",
         id: crypto.randomUUID(),
         outcome: completed,
@@ -224,9 +153,10 @@ describe("message validation", () => {
     const bridge = await startBridge();
     const cases: [unknown, number][] = [
       ["not json", closeCodes.malformed],
-      [{ v: 2, type: "ping" }, closeCodes.unsupportedVersion],
+      [{ v: 1, type: "ping" }, closeCodes.unsupportedVersion],
+      [{ v: 3, type: "ping" }, closeCodes.unsupportedVersion],
       [{ type: "ping" }, closeCodes.malformed],
-      [{ v: 1, type: "ping", extra: true }, closeCodes.malformed],
+      [{ v: 2, type: "ping", extra: true }, closeCodes.malformed],
       ["x".repeat(65 * 1024), 1009],
     ];
     for (const [message, code] of cases) {
@@ -240,24 +170,59 @@ describe("message validation", () => {
   });
 
   it("rejects a result that carries fields outside the allowlist", async () => {
-    const bridge = await startBridge();
-    const p = await authenticated(bridge);
-    const call = bridge.call(fakeText);
-    const run = await p.next();
-    p.send({
-      v: 1,
-      type: "result",
-      id: field(run, "id"),
-      outcome: {
+    for (const outcome of [
+      { kind: "run", run: { ...completed.run, detail: "page data" } },
+      { kind: "run", run: { ...completed.run, status: "running" } },
+      {
         kind: "run",
-        result: { ...completed.result, detail: "page data" },
+        run: {
+          ...completed.run,
+          status: "stopped",
+          stop: {
+            stepIndex: 0,
+            reason: "ambiguous_target",
+            dispatch: "none",
+            detail: { message: "Error: raw" },
+          },
+        },
       },
-    });
-    expect(await p.closeCode).toBe(closeCodes.malformed);
-    expect(await call).toEqual({
-      kind: "interrupted",
-      reason: "bridge_disconnected",
-    });
+      {
+        kind: "rejected",
+        reason: "invalid_inputs",
+        inputErrors: [{ name: "greeting", error: "missing", value: fakeText }],
+      },
+      { kind: "error", message: "Error: raw" },
+    ]) {
+      const bridge = await startBridge();
+      const p = await authenticated(bridge);
+      const pending = call(bridge);
+      const run = await p.next();
+      p.send({ v: 2, type: "result", id: field(run, "id"), outcome });
+      expect(await p.closeCode).toBe(closeCodes.malformed);
+      expect(await pending).toEqual({
+        kind: "interrupted",
+        reason: "bridge_disconnected",
+      });
+      await bridge.close();
+    }
+  });
+
+  it("rejects catalogs that carry unknown fields, bad entries or invalid input names", async () => {
+    for (const recordings of [
+      [{ ...entry, steps: [] }],
+      [{ ...entry, url: "http://127.0.0.1:4178/form?q=1" }],
+      [{ ...entry, origin: "http://127.0.0.1:4178/path" }],
+      [{ ...entry, inputs: [{ ...entry.inputs[0], name: "Not A Name" }] }],
+      [{ ...entry, inputs: [{ ...entry.inputs[0], value: fakeText }] }],
+      [{ ...entry, recordingId: "not-a-uuid" }],
+    ]) {
+      const bridge = await startBridge();
+      const p = await authenticated(bridge);
+      p.send({ v: 2, type: "catalog", recordings });
+      expect(await p.closeCode).toBe(closeCodes.malformed);
+      expect(bridge.catalog()).toBeUndefined();
+      await bridge.close();
+    }
   });
 });
 
@@ -266,27 +231,27 @@ describe("request correlation", () => {
     const bridge = await startBridge();
     const p = await authenticated(bridge);
     let settled = false;
-    const call = bridge.call(fakeText).finally(() => {
+    const pending = call(bridge).finally(() => {
       settled = true;
     });
     const run = await p.next();
     expect(run).toMatchObject({
       type: "run",
-      tool: "spike_fill_name",
-      args: { text: fakeText },
+      recordingId,
+      args: { greeting: fakeText },
     });
     const id = field(run, "id");
     p.send({
-      v: 1,
+      v: 2,
       type: "result",
       id: crypto.randomUUID(),
       outcome: completed,
     });
     await settle();
     expect(settled).toBe(false);
-    p.send({ v: 1, type: "result", id, outcome: completed });
-    expect(await call).toEqual(completed);
-    p.send({ v: 1, type: "result", id, outcome: completed });
+    p.send({ v: 2, type: "result", id, outcome: completed });
+    expect(await pending).toEqual(completed);
+    p.send({ v: 2, type: "result", id, outcome: completed });
     await settle();
     expect(logs.filter((line) => line.includes("ignored result"))).toHaveLength(
       2,
@@ -297,13 +262,13 @@ describe("request correlation", () => {
   it("rejects a concurrent call without sending it", async () => {
     const bridge = await startBridge();
     const p = await authenticated(bridge);
-    const first = bridge.call(fakeText);
+    const first = call(bridge);
     const run = await p.next();
-    expect(await bridge.call(fakeText)).toEqual({
+    expect(await call(bridge)).toEqual({
       kind: "unavailable",
       reason: "busy",
     });
-    p.send({ v: 1, type: "result", id: field(run, "id"), outcome: completed });
+    p.send({ v: 2, type: "result", id: field(run, "id"), outcome: completed });
     expect(await first).toEqual(completed);
     await settle();
     expect(p.unread()).toEqual([]);
@@ -311,67 +276,57 @@ describe("request correlation", () => {
 });
 
 describe("timeouts, cancellation and disconnection", () => {
-  it("times out as an unknown outcome, sends a cancel and never resends", async () => {
-    const bridge = await startBridge({ requestTimeoutMs: 150 });
+  it("times out as an unknown outcome, sends a cancel, frees the request and never resends", async () => {
+    const bridge = await startBridge();
     const p = await authenticated(bridge);
-    const call = bridge.call(fakeText);
+    const pending = call(bridge, undefined, 150);
     const run = await p.next();
-    expect(await call).toEqual({ kind: "interrupted", reason: "timeout" });
-    expect(await p.next()).toEqual({ v: 1, type: "cancel", id: run.id });
+    expect(await pending).toEqual({ kind: "interrupted", reason: "timeout" });
+    expect(await p.next()).toEqual({ v: 2, type: "cancel", id: run.id });
     await settle(300);
     expect(p.unread()).toEqual([]);
+    // A late result is ignored; the next call is not busy.
+    p.send({ v: 2, type: "result", id: run.id, outcome: completed });
+    const next = call(bridge);
+    const second = await p.next();
+    expect(second.id).not.toBe(run.id);
+    p.send({ v: 2, type: "result", id: second.id, outcome: completed });
+    expect(await next).toEqual(completed);
   });
 
   it("forwards client cancellation of a sent call", async () => {
     const bridge = await startBridge();
     const p = await authenticated(bridge);
     const controller = new AbortController();
-    const call = bridge.call(fakeText, controller.signal);
+    const pending = call(bridge, controller.signal);
     const run = await p.next();
     controller.abort();
-    expect(await call).toEqual({ kind: "interrupted", reason: "cancelled" });
-    expect(await p.next()).toEqual({ v: 1, type: "cancel", id: run.id });
+    expect(await pending).toEqual({ kind: "interrupted", reason: "cancelled" });
+    expect(await p.next()).toEqual({ v: 2, type: "cancel", id: run.id });
   });
 
-  it("never sends a call cancelled while waiting for the extension, even when it connects later", async () => {
-    const bridge = await startBridge({ connectWaitMs: 5000 });
-    const controller = new AbortController();
-    const call = bridge.call(fakeText, controller.signal);
-    await settle(50);
-    controller.abort();
-    expect(await call).toEqual({ kind: "unavailable", reason: "cancelled" });
-    const p = await authenticated(bridge);
-    await settle(300);
-    expect(p.unread()).toEqual([]);
-  });
-
-  it("waits briefly for the extension, then reports it unavailable without sending", async () => {
-    const bridge = await startBridge({ connectWaitMs: 100 });
-    expect(await bridge.call(fakeText)).toEqual({
+  it("never sends a call that was already cancelled, or when no extension is connected", async () => {
+    const bridge = await startBridge();
+    expect(await call(bridge)).toEqual({
       kind: "unavailable",
       reason: "extension_not_connected",
     });
     const p = await authenticated(bridge);
-    await settle();
+    expect(await call(bridge, AbortSignal.abort())).toEqual({
+      kind: "unavailable",
+      reason: "cancelled",
+    });
+    await settle(300);
     expect(p.unread()).toEqual([]);
-  });
-
-  it("sends a call once the extension connects during the wait", async () => {
-    const bridge = await startBridge({ connectWaitMs: 3000 });
-    const call = bridge.call(fakeText);
-    const p = await authenticated(bridge);
-    const run = await p.next();
-    p.send({ v: 1, type: "result", id: field(run, "id"), outcome: completed });
-    expect(await call).toEqual(completed);
   });
 
   it("reports a disconnect during a call as an unknown outcome and never resends it", async () => {
     const bridge = await startBridge();
     const first = await authenticated(bridge);
-    const call = bridge.call(fakeText);
+    const pending = call(bridge);
     await first.next();
     first.socket.close();
-    expect(await call).toEqual({
+    expect(await pending).toEqual({
       kind: "interrupted",
       reason: "bridge_disconnected",
     });
@@ -383,7 +338,7 @@ describe("timeouts, cancellation and disconnection", () => {
   it("a replacing connection interrupts the old call; the old socket's close does not affect the new one", async () => {
     const bridge = await startBridge();
     const old = await authenticated(bridge);
-    const oldCall = bridge.call(fakeText);
+    const oldCall = call(bridge);
     await old.next();
     const replacement = await authenticated(bridge);
     expect(await old.closeCode).toBe(closeCodes.replaced);
@@ -392,15 +347,15 @@ describe("timeouts, cancellation and disconnection", () => {
       reason: "bridge_disconnected",
     });
     expect(bridge.isConnected()).toBe(true);
-    const call = bridge.call(fakeText);
+    const pending = call(bridge);
     const run = await replacement.next();
     replacement.send({
-      v: 1,
+      v: 2,
       type: "result",
       id: field(run, "id"),
       outcome: completed,
     });
-    expect(await call).toEqual(completed);
+    expect(await pending).toEqual(completed);
   });
 
   it("closes a connection without heartbeat; pings keep it open", async () => {
@@ -411,7 +366,7 @@ describe("timeouts, cancellation and disconnection", () => {
 
     const kept = await authenticated(bridge);
     const keepalive = setInterval(() => {
-      kept.send({ v: 1, type: "ping" });
+      kept.send({ v: 2, type: "ping" });
     }, 50);
     await settle(500);
     clearInterval(keepalive);
@@ -419,6 +374,61 @@ describe("timeouts, cancellation and disconnection", () => {
     expect(kept.unread().every((message) => message.type === "pong")).toBe(
       true,
     );
+  });
+});
+
+describe("catalog", () => {
+  it("offers the connected extension's catalog, replaces it on change and drops it on disconnect", async () => {
+    const bridge = await startBridge({ connectWaitMs: 3000 });
+    const waiting = bridge.waitForCatalog();
+    const p = await authenticated(bridge);
+    expect(bridge.catalog()).toBeUndefined();
+    p.send({ v: 2, type: "catalog", recordings: [entry] });
+    expect(await waiting).toEqual([entry]);
+    expect(catalogChanges).toBe(1);
+    // An identical catalog is no change; a different one is.
+    p.send({ v: 2, type: "catalog", recordings: [entry] });
+    p.send({ v: 2, type: "catalog", recordings: [] });
+    await settle();
+    expect(bridge.catalog()).toEqual([]);
+    expect(catalogChanges).toBe(2);
+    // A library too large for one message is offered as no tools, never a truncated list.
+    p.send({ v: 2, type: "catalog", recordings: null });
+    await settle();
+    expect(bridge.catalog()).toBeNull();
+    // Never stale: a closed connection's catalog is gone.
+    p.socket.close();
+    await settle();
+    expect(bridge.catalog()).toBeUndefined();
+    expect(catalogChanges).toBe(4);
+  });
+
+  it("waits only up to connectWaitMs, or until aborted, and returns at once when there is one", async () => {
+    const bridge = await startBridge({ connectWaitMs: 100 });
+    expect(await bridge.waitForCatalog()).toBeUndefined();
+    const slow = await startBridge({ connectWaitMs: 5000 });
+    const controller = new AbortController();
+    const waiting = slow.waitForCatalog(controller.signal);
+    controller.abort();
+    expect(await waiting).toBeUndefined();
+    const p = await authenticated(bridge);
+    p.send({ v: 2, type: "catalog", recordings: [entry] });
+    await settle();
+    expect(await bridge.waitForCatalog()).toEqual([entry]);
+  });
+
+  it("a replacing connection drops the old catalog until the new one sends its own", async () => {
+    const bridge = await startBridge();
+    const old = await authenticated(bridge);
+    old.send({ v: 2, type: "catalog", recordings: [entry] });
+    await settle();
+    expect(bridge.catalog()).toEqual([entry]);
+    const replacement = await authenticated(bridge);
+    expect(await old.closeCode).toBe(closeCodes.replaced);
+    expect(bridge.catalog()).toBeUndefined();
+    replacement.send({ v: 2, type: "catalog", recordings: [] });
+    await settle();
+    expect(bridge.catalog()).toEqual([]);
   });
 });
 
@@ -433,7 +443,7 @@ describe("port collision", () => {
     try {
       const bridge = await startBridge({ port: address.port });
       expect(await bridge.listening).toBe("port_in_use");
-      expect(await bridge.call(fakeText)).toEqual({
+      expect(await call(bridge)).toEqual({
         kind: "unavailable",
         reason: "port_in_use",
       });

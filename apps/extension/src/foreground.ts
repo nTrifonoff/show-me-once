@@ -1,5 +1,5 @@
 // Foreground execution contract (M0b): before any browser input, the exact target tab is made the active
-// tab of its window and that window is focused, and both are verified. Shared by spike-page and agent runs.
+// tab of its window and that window is focused, and both are verified. Shared by spike-page runs and replays.
 // Installed Chrome 158 showed Input.dispatchMouseEvent timing out with an unfocused window; focus is a leading
 // hypothesis, not a confirmed cause, so this is an execution contract rather than a fix claim.
 // Focus is not restored afterwards. Focus can still be taken away after preparation; that is not detected here.
@@ -57,8 +57,6 @@ export function createPendingForeground(): PendingForeground {
 export interface ForegroundOptions {
   /** Bounds each browser call and the wait for the focus event. Not a delay: nothing waits when focus is reported. */
   timeoutMs: number;
-  /** False once the target tab navigated, reloaded or closed since the run was requested. */
-  isUnchanged(): boolean;
   /** Shared by every operation of the extension. */
   pending: PendingForeground;
 }
@@ -71,9 +69,6 @@ export async function prepareForeground(
   options: ForegroundOptions,
 ): Promise<void> {
   const checkpoint = (): void => {
-    // A navigation also aborts agent runs; report the more specific reason.
-    if (!options.isUnchanged())
-      throw new StopError("target_changed", "none", "target tab changed");
     if (signal.aborted)
       throw new StopError("cancelled", "none", "during foreground preparation");
   };

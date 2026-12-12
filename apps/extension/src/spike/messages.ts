@@ -1,13 +1,11 @@
-// M0/M0b spike only: messages between the spike page (or tests) and the service worker.
+// M0 spike only (developer page and browser tests): messages between the spike page (or tests) and the service worker.
 import type { RunResult } from "../cdp/run.js";
 import { isRecord } from "../cdp/protocol.js";
 
 export type SpikeRequest =
   | { type: "run"; tabId: number; scenarioId: string }
   | { type: "cancel" }
-  | { type: "status"; tabId: number }
-  | { type: "authorize_agent_tab"; tabId: number }
-  | { type: "revoke_agent_tab" };
+  | { type: "status"; tabId: number };
 
 /** Request rejection (nothing executed) is distinct from a run result (which carries its own stop reason). */
 export type SpikeResponse =
@@ -17,12 +15,7 @@ export type SpikeResponse =
     }
   | { kind: "run_result"; result: RunResult }
   | { kind: "cancel_ack"; hadActiveRun: boolean }
-  | { kind: "status"; running: boolean; extensionAttached: boolean }
-  | {
-      kind: "agent_tab";
-      authorized: boolean;
-      reason?: "target_page_mismatch" | "target_changed";
-    };
+  | { kind: "status"; running: boolean; extensionAttached: boolean };
 
 export function parseRequest(message: unknown): SpikeRequest | undefined {
   if (!isRecord(message)) return undefined;
@@ -41,12 +34,6 @@ export function parseRequest(message: unknown): SpikeRequest | undefined {
       return { type: "cancel" };
     case "status":
       return tabId !== undefined ? { type: "status", tabId } : undefined;
-    case "authorize_agent_tab":
-      return tabId !== undefined
-        ? { type: "authorize_agent_tab", tabId }
-        : undefined;
-    case "revoke_agent_tab":
-      return { type: "revoke_agent_tab" };
     default:
       return undefined;
   }

@@ -54,6 +54,7 @@ import {
 
 export interface GateMeta {
   tabId: number;
+  /** page: spike page; run and agent: replays started from the panel or by an agent. */
   source: "page" | "agent" | "recording" | "run";
 }
 
@@ -85,7 +86,11 @@ export interface Recorder {
   ready: Promise<void>;
 }
 
-export function createRecorder(gate: RunGate<GateMeta>): Recorder {
+/** `onLibraryChanged` runs after a recording was saved or deleted (agent tools follow the library). */
+export function createRecorder(
+  gate: RunGate<GateMeta>,
+  onLibraryChanged: () => void,
+): Recorder {
   let state: RecorderState = { phase: "idle" };
   let queue: Promise<unknown> = Promise.resolve();
   let releaseGate: (() => void) | undefined;
@@ -429,6 +434,7 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
     }
     await commit({ phase: "idle" });
     notify("saved", outcome.recording.id);
+    onLibraryChanged();
     void deleteOrphanScreenshots().catch(() => undefined);
   }
 
@@ -444,6 +450,7 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
     try {
       await deleteRecording(recordingId);
       notify("deleted", recordingId);
+      onLibraryChanged();
     } catch {
       notify("delete_failed");
     }

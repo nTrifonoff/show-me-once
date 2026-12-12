@@ -72,7 +72,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   options = {
     timeoutMs: 2000,
-    isUnchanged: () => true,
     pending: createPendingForeground(),
   };
 });
@@ -221,24 +220,6 @@ describe("prepareForeground", () => {
     ).rejects.toMatchObject({ reason: "cancelled" });
     expect(idle.calls).toEqual([]);
   });
-
-  it("stops as target_changed when the tab navigates during preparation, also when the run was aborted for it", async () => {
-    const browser = fakeBrowser();
-    const controller = new AbortController();
-    let changed = false;
-    browser.behaviour.focus = () => {
-      // What the tab listener does on navigation: bump the generation and abort an agent run.
-      changed = true;
-      controller.abort();
-      return Promise.resolve();
-    };
-    await expect(
-      prepareForeground(4, controller.signal, browser.deps, {
-        ...options,
-        isUnchanged: () => !changed,
-      }),
-    ).rejects.toMatchObject({ reason: "target_changed", dispatch: "none" });
-  });
 });
 
 describe("runPrepared", () => {
@@ -255,12 +236,12 @@ describe("runPrepared", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
-  it("reports a preparation stop (including a failed revalidation) as a stop before the first step, without running", async () => {
+  it("reports a preparation stop as a stop before the first step, without running", async () => {
     const run = vi.fn(() => Promise.resolve(completed));
     const result = await runPrepared(
       () =>
         Promise.reject(
-          new StopError("target_changed", "none", "authorization changed"),
+          new StopError("target_not_foreground", "none", "focus failed"),
         ),
       run,
     );
@@ -269,7 +250,11 @@ describe("runPrepared", () => {
       status: "stopped",
       steps: [],
       commandLog: [],
-      stop: { stepIndex: -1, reason: "target_changed", dispatch: "none" },
+      stop: {
+        stepIndex: -1,
+        reason: "target_not_foreground",
+        dispatch: "none",
+      },
     });
   });
 

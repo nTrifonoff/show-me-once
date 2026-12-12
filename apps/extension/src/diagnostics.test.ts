@@ -71,7 +71,7 @@ const timedOut: RunResult = {
 describe("summarizeRun", () => {
   it("identifies the command that stopped the run, with its phase, timing and classification", () => {
     const diagnostic = summarizeRun(timedOut, {
-      source: "agent",
+      source: "page",
       tabId: 7,
       at,
       sincePreviousRunMs: 1200,
@@ -84,7 +84,7 @@ describe("summarizeRun", () => {
     expect(diagnostic).toMatchObject({
       type: "run",
       at: "2026-12-11T10:00:00.000Z",
-      source: "agent",
+      source: "page",
       tabId: 7,
       status: "stopped",
       durationMs: 5240,
@@ -114,7 +114,7 @@ describe("summarizeRun", () => {
 
   it("never carries stop details or per-step data", () => {
     const diagnostic = summarizeRun(timedOut, {
-      source: "agent",
+      source: "page",
       tabId: 7,
       at,
     });
@@ -170,7 +170,7 @@ describe("summarizeRun", () => {
         commandLog: [],
         durationMs: 5003,
       },
-      { source: "agent", tabId: 7, at },
+      { source: "page", tabId: 7, at },
     );
     expect(diagnostic.phase).toBe("setup");
     expect(diagnostic.failedCommand).toBeUndefined();
@@ -187,7 +187,7 @@ it("bounds the stored command sequence but keeps the failing and slowest command
   }));
   const diagnostic = summarizeRun(
     { status: "stopped", steps: [], commandLog: polls, durationMs: 40_000 },
-    { source: "agent", tabId: 7, at },
+    { source: "page", tabId: 7, at },
   );
   expect(diagnostic.commands).toHaveLength(maxCommandsPerRun);
   expect(diagnostic.commandCount).toBe(1000);
@@ -204,10 +204,14 @@ it("bounds the stored command sequence but keeps the failing and slowest command
 
 describe("appendDiagnostic", () => {
   const event = (tabId: number): Diagnostic => ({
-    type: "authorization",
+    type: "run",
     at: at.toISOString(),
+    source: "page",
     tabId,
-    event: "granted",
+    status: "completed",
+    durationMs: 1,
+    commands: [],
+    commandCount: 0,
   });
 
   it("keeps the newest entries, bounded", () => {
