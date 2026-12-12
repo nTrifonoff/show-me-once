@@ -6,6 +6,7 @@ import {
   rectSchema,
   safeText,
   stepSchema,
+  textScopeSchema,
   unsupportedReasons,
 } from "@show-me-once/shared";
 import { z } from "zod";
@@ -47,6 +48,25 @@ export const structuralKeys: ReadonlySet<string> = new Set([
 // ---- Content script -> service worker ----
 
 const count = z.number().int().nonnegative();
+
+/**
+ * Effects as the content script reports them: new text refers to the editing session (fill event
+ * sequence number) whose value appeared; the worker maps it to the input, never to the value.
+ */
+export const contentEffectsSchema = effectsSchema
+  .omit({ textAppeared: true })
+  .extend({
+    textAppeared: z
+      .array(
+        z.strictObject({
+          edit: z.number().int().positive(),
+          scope: textScopeSchema,
+        }),
+      )
+      .min(1)
+      .max(5)
+      .optional(),
+  });
 
 /** Per-document key of one text field element; equal keys mean the same element instance. */
 const fieldKey = z.number().int().positive();
@@ -102,7 +122,7 @@ export const contentEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("effects"),
     ref: z.number().int().positive(),
-    effects: effectsSchema,
+    effects: contentEffectsSchema,
   }),
   /**
    * The page started a navigation. `cause` is the event (same document) whose handling started it,

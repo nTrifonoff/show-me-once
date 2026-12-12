@@ -1,6 +1,7 @@
 import {
+  findRenderedValueSpans,
   findSecretSpans,
-  findValueSpans,
+  valueForms,
   type Rect,
 } from "@show-me-once/shared";
 import type { Measurement } from "../recording/messages.js";
@@ -11,11 +12,17 @@ import { isSensitiveField } from "../page/semantics.js";
  * every editable field (whatever it contains), every sensitive or page-masked element, every
  * surface whose pixels cannot be inspected (frames, canvas, video, plugins, images), visible
  * text that matches secret patterns, and visible text containing a value typed during the
- * recording (`echoes`: forms of typed values; short ones only as whole tokens). The scan is bounded; exceeding a bound makes it incomplete, and an incomplete scan
- * means no screenshot.
+ * recording or run (`echoes`: typed values or their forms; short ones only as whole tokens). Echoes
+ * are matched in the text of all text nodes of a root joined in document order, so a value rendered
+ * across adjacent elements (`<b>Ze</b><i>bediah</i>`) is found; whitespace between its words may
+ * differ or be missing. Text that is adjacent only visually (CSS order, positioning, generated
+ * content) or separated by hidden text is not joined. The scan is bounded; exceeding a bound makes
+ * it incomplete, and an incomplete scan means no screenshot.
  */
 
 const maxTextNodes = 20_000;
+/** Characters of joined text searched for echoes, per scan. */
+const maxTextLength = 2_000_000;
 const maxElements = 50_000;
 const maxRegions = 2000;
 const timeBudgetMs = 60;
@@ -48,8 +55,9 @@ class ScanIncomplete extends Error {}
 
 export function measure(
   target: Element | null,
-  echoes: readonly string[] = [],
+  values: readonly string[] = [],
 ): Measurement {
+  const echoes = [...new Set(values.flatMap(valueForms))];
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   const deadline = performance.now() + timeBudgetMs;
   const regions: Rect[] = [];
@@ -138,6 +146,7 @@ export function measure(
 }
 
 let textNodesSeen = 0;
+let textLengthSeen = 0;
 
 function scanText(
   root: Document | ShadowRoot,
@@ -145,7 +154,10 @@ function scanText(
   add: (rect: DOMRect) => void,
   checkBudget: () => void,
 ): void {
-  if (root instanceof Document) textNodesSeen = 0;
+  if (root instanceof Document) {
+    textNodesSeen = 0;
+    textLengthSeen = 0;
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => {
       const parent = node.parentElement;
@@ -157,17 +169,58 @@ function scanText(
     },
   });
   const range = document.createRange();
+  const cover = (node: Node, start: number, end: number): void => {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    for (const rect of Array.from(range.getClientRects())) add(rect);
+  };
+  // Text nodes in document order and where each starts in their joined text.
+  const nodes: Node[] = [];
+  const starts: number[] = [];
+  let joined = "";
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     textNodesSeen += 1;
     if (textNodesSeen > maxTextNodes) throw new ScanIncomplete();
     if (textNodesSeen % 500 === 0) checkBudget();
     const text = node.textContent ?? "";
-    const spans = findValueSpans(text, echoes);
-    if (text.length >= 13) spans.push(...findSecretSpans(text));
-    for (const [start, end] of spans) {
-      range.setStart(node, start);
-      range.setEnd(node, end);
-      for (const rect of Array.from(range.getClientRects())) add(rect);
+    if (text.length >= 13)
+      for (const [start, end] of findSecretSpans(text)) cover(node, start, end);
+    if (echoes.length === 0 || text === "") continue;
+    textLengthSeen += text.length;
+    if (textLengthSeen > maxTextLength) throw new ScanIncomplete();
+    nodes.push(node);
+    starts.push(joined.length);
+    joined += text;
+  }
+  if (nodes.length === 0) return;
+  checkBudget();
+  for (const [start, end] of findRenderedValueSpans(joined, echoes)) {
+    // Every node the span overlaps is covered where it overlaps.
+    let i = lastAtOrBefore(starts, start);
+    for (; i < nodes.length; i += 1) {
+      const nodeStart = starts[i] ?? 0;
+      if (nodeStart >= end) break;
+      const node = nodes[i];
+      if (node === undefined) break;
+      const length = node.textContent?.length ?? 0;
+      const from = Math.max(start - nodeStart, 0);
+      const to = Math.min(end - nodeStart, length);
+      if (to > from) cover(node, from, to);
     }
   }
+}
+
+/** Index of the last entry of ascending `starts` that is at most `offset` (0 if none). */
+function lastAtOrBefore(starts: readonly number[], offset: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  let found = 0;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if ((starts[middle] ?? 0) <= offset) {
+      found = middle;
+      low = middle + 1;
+    } else high = middle - 1;
+  }
+  return found;
 }

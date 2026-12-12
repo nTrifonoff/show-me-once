@@ -206,6 +206,7 @@ describe("navigation", () => {
     seq: 0,
     url: {
       display: "https://example.com/next",
+      evidence: "https://example.com/next",
       executable: "https://example.com/next",
       inputDependent: false,
     },
@@ -225,6 +226,7 @@ describe("navigation", () => {
       navigation: {
         kind: "document",
         displayUrl: "https://example.com/next",
+        verifyUrl: "https://example.com/next",
         inputDependent: false,
       },
     });
@@ -241,6 +243,7 @@ describe("navigation", () => {
       hello({
         url: {
           display: "https://example.com/wiki/{{in_00000001}}",
+          evidence: "https://example.com/wiki/{{in_00000001}}",
           executable: null,
           inputDependent: true,
         },
@@ -250,6 +253,7 @@ describe("navigation", () => {
     expect(after.steps[0]?.step.effects?.navigation).toEqual({
       kind: "document",
       displayUrl: "https://example.com/wiki/{{in_00000001}}",
+      verifyUrl: "https://example.com/wiki/{{in_00000001}}",
       inputDependent: true,
     });
   });
@@ -293,6 +297,7 @@ describe("navigation", () => {
       hello({
         url: {
           display: "https://example.com/{{in_00000001}}",
+          evidence: "https://example.com/{{in_00000001}}",
           executable: null,
           inputDependent: true,
         },
@@ -334,6 +339,7 @@ describe("navigation", () => {
         sameDocument: true,
         destination: {
           displayUrl: "https://example.com/#/inbox",
+          verifyUrl: "https://example.com/#/inbox",
           inputDependent: false,
         },
       },
@@ -343,6 +349,7 @@ describe("navigation", () => {
         sameDocument: true,
         destination: {
           displayUrl: "https://example.com/#/other",
+          verifyUrl: "https://example.com/#/other",
           inputDependent: false,
         },
       },
@@ -351,6 +358,7 @@ describe("navigation", () => {
       navigation: {
         kind: "same_document",
         displayUrl: "https://example.com/#/inbox",
+        verifyUrl: "https://example.com/#/inbox",
         inputDependent: false,
       },
     });

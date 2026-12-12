@@ -230,7 +230,7 @@ export async function captureStep(ctx: CaptureContext): Promise<CaptureResult> {
   }
 }
 
-async function sanitize(
+export async function sanitize(
   raw: string,
   measurement: Measurement,
   assetId: string,

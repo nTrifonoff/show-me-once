@@ -1,5 +1,7 @@
 import {
   clipScreened,
+  destinationDisplay,
+  destinationEvidence,
   limits,
   sanitizeUrl,
   screenText,
@@ -52,7 +54,7 @@ import {
 
 export interface GateMeta {
   tabId: number;
-  source: "page" | "agent" | "recording";
+  source: "page" | "agent" | "recording" | "run";
 }
 
 const stateKey = "recorder";
@@ -134,8 +136,36 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
     });
   }
 
-  /** Every string from the page, screened for typed values, then validated again. */
-  function screenEvent(event: ContentEvent): WorkerEvent | undefined {
+  /**
+   * Every string from the page, screened for typed values, then validated again. New text in
+   * effects is attributed to the input of its editing session; text of an editing session without
+   * one input (a value shared by several inputs) is dropped as evidence.
+   */
+  function screenEvent(
+    event: ContentEvent,
+    documentId: string,
+  ): WorkerEvent | undefined {
+    const screened = screenContent(event);
+    if (screened?.kind !== "effects") return screened;
+    const { textAppeared, ...rest } = screened.effects;
+    const attributed = (textAppeared ?? []).flatMap(({ edit, scope }) => {
+      const inputId = typed?.inputOf.get(editKey(documentId, edit));
+      return inputId === undefined ? [] : [{ inputId, scope }];
+    });
+    return {
+      kind: "effects",
+      ref: screened.ref,
+      effects:
+        attributed.length > 0 ? { ...rest, textAppeared: attributed } : rest,
+    };
+  }
+
+  function screenContent(
+    event: ContentEvent,
+  ):
+    | Exclude<WorkerEvent, { kind: "effects" }>
+    | Extract<ContentEvent, { kind: "effects" }>
+    | undefined {
     const values = typedValues();
     if (event.kind === "navigation")
       return {
@@ -151,6 +181,7 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
                   ? null
                   : {
                       displayUrl: url.display,
+                      verifyUrl: url.evidence,
                       inputDependent: url.inputDependent,
                     };
               })(),
@@ -181,14 +212,21 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
   }
 
   /**
-   * Display form with typed values replaced; executable only when nothing was removed and the URL
-   * did not depend on typed values (a different input would lead elsewhere).
+   * Display form (see destinationDisplay: exact typed values become input references, other query
+   * values blank); verification evidence (destinationEvidence: other values kept); executable only
+   * when nothing was removed and the URL did not depend on typed values (a different input would
+   * lead elsewhere).
    */
   function screenDestination(
     raw: string,
     values: readonly TypedValue[] = typedValues(),
   ):
-    | { display: string; executable: string | null; inputDependent: boolean }
+    | {
+        display: string;
+        evidence: string | null;
+        executable: string | null;
+        inputDependent: boolean;
+      }
     | undefined {
     const url = sanitizeUrl(raw);
     if (url === undefined) return undefined;
@@ -201,8 +239,16 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
           draft.step.action.type === "unsupported" &&
           draft.step.action.reason === "sensitive_field",
       ) === true;
+    // Replay verifies destinations by recomputing this form with the run's values.
+    const display = destinationDisplay(raw, values);
+    if (display === undefined) return undefined;
+    // Kept parameter values could hold the sensitive value, which cannot be checked for here.
+    const evidence = sensitiveTyped
+      ? null
+      : (destinationEvidence(raw, values, limits.url) ?? null);
     return {
-      display: screenTypedUrl(url.display, values).url,
+      display,
+      evidence,
       executable: inputDependent || sensitiveTyped ? null : url.executable,
       inputDependent,
     };
@@ -532,7 +578,7 @@ export function createRecorder(gate: RunGate<GateMeta>): Recorder {
       }
       case "recorder/event": {
         if (message.sessionId !== current.id || page === undefined) return {};
-        const event = screenEvent(message.event);
+        const event = screenEvent(message.event, sender.documentId);
         if (event === undefined) {
           // Could not be screened into a valid step: stop rather than drop or keep it unscreened.
           await end("interrupted");

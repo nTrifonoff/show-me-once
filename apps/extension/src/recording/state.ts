@@ -86,6 +86,8 @@ export type NewId = (prefix: "st" | "in") => string;
 /** A screened destination: typed values replaced, and whether the URL depended on them. */
 export interface Destination {
   displayUrl: string;
+  /** Verification form (destinationEvidence); null when it cannot be recorded safely. */
+  verifyUrl: string | null;
   inputDependent: boolean;
 }
 
@@ -94,7 +96,9 @@ export interface Destination {
  * destination instead of the page's raw URL.
  */
 export type WorkerEvent =
-  | Exclude<ContentEvent, { kind: "navigation" }>
+  | Exclude<ContentEvent, { kind: "navigation" | "effects" }>
+  /** Effects with new text attributed to inputs (see contentEffectsSchema). */
+  | { kind: "effects"; ref: number; effects: Effects }
   | {
       kind: "navigation";
       cause: number | null;
@@ -297,7 +301,12 @@ export interface DocumentHello {
    * `executable` is null when screening changed anything, including typed values.
    */
   url:
-    | { display: string; executable: string | null; inputDependent: boolean }
+    | {
+        display: string;
+        evidence: string | null;
+        executable: string | null;
+        inputDependent: boolean;
+      }
     | undefined;
   page: PageInfo;
   at: number;
@@ -373,6 +382,7 @@ export function attachDocument(
       navigation: {
         kind: "document",
         displayUrl: hello.url.display,
+        verifyUrl: hello.url.evidence,
         inputDependent: hello.url.inputDependent,
       },
     });

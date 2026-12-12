@@ -3,6 +3,7 @@ import {
   screenTyped,
   screenTypedUrl,
   valueForms,
+  type TextScope,
   type TypedValue,
 } from "@show-me-once/shared";
 import {
@@ -25,6 +26,12 @@ import {
   type Measurement,
   type NavigationType,
 } from "../recording/messages.js";
+import {
+  exactTextElements,
+  readState,
+  scopeOf,
+  stateProperties,
+} from "../page/effects.js";
 import { measure } from "./measure.js";
 import { sameMeasurement } from "../recording/screenshot.js";
 
@@ -218,6 +225,11 @@ function safeMeasure(
   }
 }
 
+/** Upper bound of an effect observation when no further interaction ends it first. */
+const observationBoundMs = 2500;
+/** Typed values (latest editing sessions) looked for as new page text after an interaction. */
+const maxObservedValues = 10;
+
 function createRecorder(sessionId: string, inheritedTyped: string[]) {
   let seq = 0;
   let active = true;
@@ -244,6 +256,8 @@ function createRecorder(sessionId: string, inheritedTyped: string[]) {
   let lastMarker: string | undefined;
   /** The latest event measured for a screenshot; only it can be re-measured. */
   let lastMeasured: { seq: number; target: Element } | undefined;
+  /** The effect observation of the latest click or Enter, until it is finished. */
+  let observing: { finish: () => void } | undefined;
   /**
    * Values typed during the recording, kept so that screenshots cover page text that repeats them
    * and metadata never contains them. Memory only, never stored or logged:
@@ -537,6 +551,17 @@ function createRecorder(sessionId: string, inheritedTyped: string[]) {
   const firstElement = (event: Event): Element | undefined =>
     elementsOf(event.composedPath())[0];
 
+  // Registered before the step listeners: the next interaction ends the observation of the previous
+  // click or Enter before anything of the new interaction is handled, so its effects are never
+  // attributed to the previous step.
+  for (const type of ["pointerdown", "mousedown", "keydown", "input", "change"])
+    listen(window, type, (event) => {
+      if (event.isTrusted) observing?.finish();
+    });
+  listen(window, "pagehide", () => {
+    observing?.finish();
+  });
+
   listen(window, "input", (event) => {
     if (!event.isTrusted) return;
     const element = firstElement(event);
@@ -718,11 +743,12 @@ function createRecorder(sessionId: string, inheritedTyped: string[]) {
         else marker("shadow_dom", null, `shadow:${String(seq)}`);
         return;
       }
-      step(
+      const ownSeq = step(
         { kind: "press", target: fingerprint(element), key: "Enter" },
         element,
         "now",
       );
+      observeEffects(element, ownSeq, true);
       return;
     }
     if (event.key === "Escape") {
@@ -831,43 +857,85 @@ function createRecorder(sessionId: string, inheritedTyped: string[]) {
   });
 
   /**
-   * Cheap evidence for replay verification: state attributes of the clicked element and whether
-   * it was removed, observed once shortly after the click (or at the next recorded event).
+   * Evidence for replay verification of a click or Enter, observed from just before the page
+   * handles it until the next user interaction, the page unloading, or `observationBoundMs`:
+   * - state attributes of the target that changed, and whether the target was removed;
+   * - text typed in this document that appears as an element's whole text more often than before,
+   *   when every occurrence is in one list, table or landmark (its scope). Counts, not element
+   *   identity: a redraw replaces elements without adding any. Text elsewhere is not evidence;
+   * - for Enter, that the field held text and was empty afterwards (supporting evidence only).
+   * Nothing is reported when no such change was seen: replay then refuses the step.
    */
-  function observeEffects(element: Element, ref: number): void {
-    const properties = [
-      "aria-expanded",
-      "aria-pressed",
-      "aria-selected",
-      "aria-checked",
-      "open",
-    ] as const;
+  function observeEffects(element: Element, ref: number, field = false): void {
+    observing?.finish();
+    const root = document.documentElement;
     const read = (): (string | null)[] =>
-      properties.map((property) => {
-        const value = element.getAttribute(property);
-        return value === null ? null : value.slice(0, 20);
-      });
+      stateProperties.map((property) => readState(element, property));
     const before = read();
-    const at = seq;
-    setTimeout(() => {
-      if (!active || seq !== at) return; // Another event intervened: evidence would be ambiguous.
+    const fieldBefore = field ? enteredValue(element) : undefined;
+    // The latest editing sessions only: bounded work per interaction.
+    const occurrences = (value: string): Element[] | undefined =>
+      exactTextElements(root, value)?.filter(
+        (candidate) => !element.contains(candidate),
+      );
+    const textBefore = new Map<number, number>();
+    for (const [edit, value] of [...typedHere].slice(-maxObservedValues)) {
+      if (value.trim() === "") continue;
+      const found = occurrences(value);
+      if (found !== undefined) textBefore.set(edit, found.length);
+    }
+    let finished = false;
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (observing?.finish === finish) observing = undefined;
+      if (!active) return;
       const removed = !element.isConnected;
       const after = removed ? before : read();
-      const stateChanges = properties.flatMap((property, i) =>
+      const stateChanges = stateProperties.flatMap((property, i) =>
         before[i] !== after[i]
           ? [{ property, before: before[i] ?? null, after: after[i] ?? null }]
           : [],
       );
-      if (!removed && stateChanges.length === 0) return;
+      const textAppeared: { edit: number; scope: TextScope }[] = [];
+      for (const [edit, previous] of textBefore) {
+        const value = typedHere.get(edit);
+        if (value === undefined) continue;
+        const found = occurrences(value);
+        if (found === undefined || found.length <= previous) continue;
+        const [first, ...rest] = found.map(scopeOf);
+        if (first === undefined || first === null) continue;
+        const key = JSON.stringify(first);
+        if (rest.some((scope) => JSON.stringify(scope) !== key)) continue;
+        textAppeared.push({ edit, scope: first });
+        if (textAppeared.length >= 5) break;
+      }
+      const fieldCleared =
+        fieldBefore !== undefined &&
+        fieldBefore !== "" &&
+        element.isConnected &&
+        enteredValue(element) === "";
+      if (
+        !removed &&
+        stateChanges.length === 0 &&
+        textAppeared.length === 0 &&
+        !fieldCleared
+      )
+        return;
       emit({
         kind: "effects",
         ref,
         effects: {
           ...(removed ? { targetRemoved: true as const } : {}),
           ...(stateChanges.length > 0 ? { stateChanges } : {}),
+          ...(textAppeared.length > 0 ? { textAppeared } : {}),
+          ...(fieldCleared ? { fieldCleared: true as const } : {}),
         },
       });
-    }, 500);
+    };
+    const timer = setTimeout(finish, observationBoundMs);
+    observing = { finish };
   }
 
   function teardown(): void {
