@@ -11,13 +11,15 @@ export const maxRunValueLength = 10_000;
 /** Upper bound for all values of one run together. */
 export const maxRunValuesLength = 100_000;
 
-export type RunInputError =
-  | "missing"
-  | "unexpected"
-  | "not_string"
-  | "too_long"
-  | "multiline"
-  | "control_characters";
+export const runInputErrors = [
+  "missing",
+  "unexpected",
+  "not_string",
+  "too_long",
+  "multiline",
+  "control_characters",
+] as const;
+export type RunInputError = (typeof runInputErrors)[number];
 
 export type RunInputValidation =
   | {

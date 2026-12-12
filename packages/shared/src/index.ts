@@ -5,3 +5,4 @@ export * from "./destination.js";
 export * from "./template.js";
 export * from "./run.js";
 export * from "./run-inputs.js";
+export * from "./bridge.js";
