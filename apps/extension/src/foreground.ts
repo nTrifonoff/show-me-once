@@ -27,11 +27,40 @@ export interface ForegroundDeps {
   };
 }
 
+/**
+ * Activation and focus requests that timed out but may still complete: Chrome cannot cancel them,
+ * so one could later bring another tab or window to the front. While any is unsettled, no new
+ * operation is prepared. Waiting longer would only make a late completion less likely, never
+ * impossible; this keeps it from overlapping with a later run's preparation, and the foreground is
+ * checked again before every input.
+ */
+export interface PendingForeground {
+  add(request: Promise<unknown>): void;
+  size(): number;
+}
+
+export function createPendingForeground(): PendingForeground {
+  const pending = new Set<Promise<unknown>>();
+  return {
+    add: (request) => {
+      const settled = request.then(
+        () => undefined,
+        () => undefined,
+      );
+      pending.add(settled);
+      void settled.then(() => pending.delete(settled));
+    },
+    size: () => pending.size,
+  };
+}
+
 export interface ForegroundOptions {
   /** Bounds each browser call and the wait for the focus event. Not a delay: nothing waits when focus is reported. */
   timeoutMs: number;
   /** False once the target tab navigated, reloaded or closed since the run was requested. */
   isUnchanged(): boolean;
+  /** Shared by every operation of the extension. */
+  pending: PendingForeground;
 }
 
 /** Throws a StopError (dispatch "none") unless the target tab is active in a focused window. */
@@ -50,13 +79,21 @@ export async function prepareForeground(
   };
   const notForeground = (detail: string): StopError =>
     new StopError("target_not_foreground", "none", detail);
-  const call = async <T>(promise: Promise<T>, what: string): Promise<T> => {
+  /** `changes`: the request can change which tab or window is in front. */
+  const call = async <T>(
+    promise: Promise<T>,
+    what: string,
+    changes = false,
+  ): Promise<T> => {
     const outcome = await bounded(promise, options.timeoutMs);
+    if (outcome.kind === "timed out" && changes) options.pending.add(promise);
     if (outcome.kind !== "ok") throw notForeground(`${what} ${outcome.kind}`);
     return outcome.value;
   };
 
   checkpoint();
+  if (options.pending.size() > 0)
+    throw notForeground("an earlier activation or focus request is unsettled");
   const tab = await call(deps.getTab(tabId), "tab lookup");
   checkpoint();
   if (tab === undefined) throw notForeground("tab not found");
@@ -73,9 +110,9 @@ export async function prepareForeground(
   };
   deps.onFocusChanged.addListener(onFocus);
   try {
-    await call(deps.activateTab(tabId), "tab activation");
+    await call(deps.activateTab(tabId), "tab activation", true);
     checkpoint();
-    await call(deps.focusWindow(windowId), "window focus");
+    await call(deps.focusWindow(windowId), "window focus", true);
     checkpoint();
     if (!(await call(deps.isWindowFocused(windowId), "focus check"))) {
       if (!focus.reported)

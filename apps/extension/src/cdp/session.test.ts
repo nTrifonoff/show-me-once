@@ -81,6 +81,59 @@ describe("attachSession", () => {
     ]);
   });
 
+  it("treats a command refused as not attached as a detach: later commands are not sent, detach is skipped", async () => {
+    let attached = true;
+    const fake = fakeTransport(() =>
+      attached
+        ? Promise.resolve({})
+        : Promise.reject(
+            new Error("Debugger is not attached to the tab with id: 1."),
+          ),
+    );
+    const session = await attachSession(1, new AbortController().signal, {
+      ...options,
+      transport: fake.transport,
+    });
+    attached = false;
+    await expect(session.query("DOM.getDocument")).rejects.toMatchObject({
+      reason: "debugger_detached",
+      dispatch: "none",
+    });
+    await expect(
+      session.input("Input.dispatchMouseEvent", { type: "mousePressed" }),
+    ).rejects.toMatchObject({ reason: "debugger_detached", dispatch: "none" });
+    expect(fake.sent).toEqual(["DOM.getDocument"]);
+    await session.close();
+    expect(fake.detach).not.toHaveBeenCalled();
+  });
+
+  it("treats a command Chrome dropped because the debugger detached meanwhile as a detach", async () => {
+    let attached = true;
+    const fake = fakeTransport(() =>
+      attached
+        ? Promise.resolve({})
+        : Promise.reject(new Error("Detached while handling command.")),
+    );
+    const session = await attachSession(1, new AbortController().signal, {
+      ...options,
+      transport: fake.transport,
+    });
+    attached = false;
+    await expect(
+      session.input("Input.dispatchKeyEvent", { type: "keyDown" }),
+    ).rejects.toMatchObject({
+      reason: "debugger_detached",
+      dispatch: "in_flight_unknown",
+    });
+    await expect(session.query("DOM.getDocument")).rejects.toMatchObject({
+      reason: "debugger_detached",
+      dispatch: "none",
+    });
+    expect(fake.sent).toEqual(["Input.dispatchKeyEvent"]);
+    await session.close();
+    expect(fake.detach).not.toHaveBeenCalled();
+  });
+
   it("times out in-flight commands: queries as cdp_timeout, input as outcome unknown", async () => {
     const fake = fakeTransport(never);
     const session = await attachSession(1, new AbortController().signal, {

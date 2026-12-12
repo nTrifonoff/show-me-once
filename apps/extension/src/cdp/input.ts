@@ -13,7 +13,9 @@ import {
 } from "./stop.js";
 import {
   describeElement,
+  findUnique,
   hitTestContains,
+  identityConfirmed,
   prepareTarget,
   type Locator,
   type Point,
@@ -33,6 +35,11 @@ export interface DeliveryRecord {
 
 export interface ActionEvidence {
   delivery: DeliveryRecord[];
+  /**
+   * False when the delivery records could not be read because the document was already being
+   * replaced (an expected navigation); the caller must then verify the navigation itself.
+   */
+  deliveryObserved?: boolean;
   /** Times the target was found replaced after the hover move and re-resolved before pressing. */
   replacements?: number;
   /** The control was already in the requested state, so no action input was sent. */
@@ -64,9 +71,11 @@ export async function click(
   ctx: ActionContext,
   locator: Locator,
   extraEvents: readonly string[] = [],
+  navigates = false,
 ): Promise<{
   objectId: string;
   delivery: DeliveryRecord[];
+  deliveryObserved: boolean;
   replacements: number;
 }> {
   let state: DispatchState = "none";
@@ -86,8 +95,12 @@ export async function click(
           y: target.point.y,
           button: "none",
         });
-        // The hover can synchronously redraw the page; re-check before the press.
-        if (!(await hitTestContains(ctx, target.objectId, target.point))) {
+        // The hover can synchronously redraw the page; re-check position and identity before the
+        // press (a duplicate may have appeared, or the element been replaced).
+        if (
+          !(await hitTestContains(ctx, target.objectId, target.point)) ||
+          !(await identityConfirmed(ctx, locator, target.objectId))
+        ) {
           replacements += 1;
           if (Date.now() >= ctx.deadline) {
             throw new StopError(
@@ -100,7 +113,14 @@ export async function click(
         }
         await mouseGesture(ctx, target.point);
         state = "dispatched";
-        const delivery = await readProbe(ctx, probe);
+        const delivery = await readProbeAfter(ctx, probe, navigates);
+        if (delivery === undefined)
+          return {
+            objectId: target.objectId,
+            delivery: [],
+            deliveryObserved: false,
+            replacements,
+          };
         const clicks = delivery.filter((record) => record.type === "click");
         if (
           clicks.length !== 1 ||
@@ -112,7 +132,12 @@ export async function click(
             `expected one trusted click on target, saw ${describe(delivery)}`,
           );
         }
-        return { objectId: target.objectId, delivery, replacements };
+        return {
+          objectId: target.objectId,
+          delivery,
+          deliveryObserved: true,
+          replacements,
+        };
       } finally {
         await removeProbe(ctx, probe);
       }
@@ -186,11 +211,15 @@ export async function replaceText(
   }
 }
 
-/** Sets a native checkbox/radio to the requested state with a trusted click; no input if already there. */
+/**
+ * Sets a native checkbox/radio to the requested state with a trusted click; no input if already
+ * there. `beforeInput` runs once input is needed, before any is sent (its error propagates as is).
+ */
 export async function setChecked(
   ctx: ActionContext,
   locator: Locator,
   checked: boolean,
+  beforeInput?: () => Promise<void>,
 ): Promise<ActionEvidence> {
   const prepared = await prepareTarget(ctx, locator);
   try {
@@ -205,14 +234,17 @@ export async function setChecked(
   } catch (error) {
     throw escalate(error, "preparatory");
   }
+  await beforeInput?.();
   const { objectId, delivery, replacements } = await click(ctx, locator, [
     "change",
   ]);
   try {
     await waitUntil(ctx, "effect_not_verified", () =>
-      callForBoolean(ctx.session, { objectId }, checkedEquals, [
-        { value: checked },
-      ]),
+      onConnected(ctx, locator, objectId, (element) =>
+        callForBoolean(ctx.session, { objectId: element }, checkedEquals, [
+          { value: checked },
+        ]),
+      ),
     );
     requireTrusted(delivery, "change", true);
     return { delivery, replacements };
@@ -229,17 +261,36 @@ export async function setChecked(
 export async function selectOption(
   ctx: ActionContext,
   locator: Locator,
-  optionLabel: string,
-): Promise<ActionEvidence> {
+  optionLabel: string | ((label: string) => boolean),
+  beforeInput?: () => Promise<void>,
+): Promise<ActionEvidence & { optionIndex: number }> {
   const { objectId } = await prepareTarget(ctx, locator);
-  let state: DispatchState = "preparatory";
+  const target = { objectId };
+  let plan: ReturnType<typeof planSelectKeys>;
   try {
-    const target = { objectId };
-    const plan = planSelectKeys(
+    plan = planSelectKeys(
       parseSelectState(await callForValue(ctx.session, target, describeSelect)),
       optionLabel,
     );
-    if (plan.presses === 0) return { delivery: [], alreadyInState: true };
+  } catch (error) {
+    throw escalate(error, "preparatory");
+  }
+  if (plan.presses === 0)
+    return {
+      delivery: [],
+      alreadyInState: true,
+      optionIndex: plan.targetIndex,
+    };
+  // Runs once input is needed, before any is sent; its error propagates as is.
+  await beforeInput?.();
+  let state: DispatchState = "preparatory";
+  try {
+    if (!(await identityConfirmed(ctx, locator, objectId)))
+      throw new StopError(
+        "target_unstable",
+        "preparatory",
+        "select changed before focus",
+      );
     await ctx.session.query("DOM.focus", { objectId });
     if (!(await callForBoolean(ctx.session, target, isFocused))) {
       throw new StopError(
@@ -259,13 +310,18 @@ export async function selectOption(
         state = "dispatched";
       }
       await waitUntil(ctx, "effect_not_verified", () =>
-        callForBoolean(ctx.session, target, selectedIndexEquals, [
-          { value: plan.targetIndex },
-        ]),
+        onConnected(ctx, locator, objectId, (element) =>
+          callForBoolean(
+            ctx.session,
+            { objectId: element },
+            selectedIndexEquals,
+            [{ value: plan.targetIndex }],
+          ),
+        ),
       );
       const delivery = await readProbe(ctx, probe);
       requireTrusted(delivery, "change", true);
-      return { delivery };
+      return { delivery, optionIndex: plan.targetIndex };
     } finally {
       await removeProbe(ctx, probe);
     }
@@ -273,6 +329,55 @@ export async function selectOption(
     throw escalate(error, state);
   }
 }
+
+/**
+ * Presses Enter in a text field. The field is focused first with a trusted click if needed (a
+ * preparatory interaction); focus, identity and sensitivity are re-checked right before the key.
+ * Delivery: one trusted keydown on the field. The application effect is verified by the caller.
+ */
+export async function pressEnter(
+  ctx: ActionContext,
+  locator: Locator,
+  navigates: boolean,
+): Promise<ActionEvidence & { objectId: string }> {
+  let state: DispatchState = "none";
+  try {
+    let { objectId } = await prepareTarget(ctx, locator);
+    state = "preparatory";
+    if (!(await callForBoolean(ctx.session, { objectId }, isFocused)))
+      ({ objectId } = await click(ctx, locator));
+    if (!(await identityConfirmed(ctx, locator, objectId)))
+      throw new StopError("target_unstable", "preparatory", "field changed");
+    await ensureTypingTarget(ctx, objectId, "preparatory");
+    const probe = await installProbe(ctx, objectId, ["keydown"]);
+    try {
+      await keyGesture(ctx, enterKey);
+      state = "dispatched";
+      const delivery = await readProbeAfter(ctx, probe, navigates);
+      if (delivery === undefined)
+        return { objectId, delivery: [], deliveryObserved: false };
+      requireTrusted(delivery, "keydown", true);
+      return { objectId, delivery, deliveryObserved: true };
+    } finally {
+      await removeProbe(ctx, probe);
+    }
+  } catch (error) {
+    throw escalate(error, state);
+  }
+}
+
+/** keyDown with text "\r" (not rawKeyDown) so the browser also runs keypress and implicit submission. */
+const enterKey: KeyStroke = {
+  down: {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+    unmodifiedText: "\r",
+  },
+  up: { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 },
+};
 
 /** Expected application-level state, checked independently of event delivery. */
 export interface Expectation {
@@ -307,7 +412,7 @@ export async function verifyExpectation(
  * can itself complete the action (e.g. a click), so an interrupted gesture is reported as in-flight/unknown,
  * never as safely cancelled or rolled back.
  */
-async function gesture(
+export async function gesture(
   ctx: ActionContext,
   method: string,
   down: object,
@@ -433,20 +538,59 @@ async function removeProbe(ctx: ActionContext, probe: string): Promise<void> {
 async function ensureTypingTarget(
   ctx: ActionContext,
   objectId: string,
+  dispatch: DispatchState = "dispatched",
 ): Promise<void> {
   if (!(await callForBoolean(ctx.session, { objectId }, isFocused))) {
     throw new StopError(
       "focus_lost",
-      "dispatched",
-      "target is not focused before text input",
+      dispatch,
+      "target is not focused before keyboard input",
     );
   }
   if ((await describeElement(ctx.session, objectId)).sensitive) {
     throw new StopError(
       "sensitive_target",
-      "dispatched",
-      "target became sensitive before text input",
+      dispatch,
+      "target became sensitive before keyboard input",
     );
+  }
+}
+
+/**
+ * Runs `check` on the element, or, if the page replaced it (re-render), on the single element the
+ * locator resolves to now. False when neither exists.
+ */
+async function onConnected(
+  ctx: ActionContext,
+  locator: Locator,
+  objectId: string,
+  check: (element: string) => Promise<boolean>,
+): Promise<boolean> {
+  if (await callForBoolean(ctx.session, { objectId }, isConnected))
+    return check(objectId);
+  const replacement = await findUnique(ctx, locator);
+  return replacement !== undefined && check(replacement);
+}
+
+/**
+ * Reads the delivery probe after an action. When a navigation is expected and the document is
+ * already being replaced, the records cannot be read: undefined (the navigation is verified instead).
+ */
+async function readProbeAfter(
+  ctx: ActionContext,
+  probe: string,
+  navigates: boolean,
+): Promise<DeliveryRecord[] | undefined> {
+  try {
+    return await readProbe(ctx, probe);
+  } catch (error) {
+    if (
+      navigates &&
+      error instanceof StopError &&
+      error.reason === "cdp_command_failed"
+    )
+      return undefined;
+    throw error;
   }
 }
 
@@ -516,9 +660,16 @@ export interface SelectPlan {
  * Arrow presses from the current option to the one with `label`, counting only enabled options
  * (the browser skips disabled ones). Stops rather than choosing when the label is not unique.
  */
-export function planSelectKeys(state: SelectState, label: string): SelectPlan {
+export function planSelectKeys(
+  state: SelectState,
+  label: string | ((label: string) => boolean),
+): SelectPlan {
+  const matchesLabel =
+    typeof label === "string"
+      ? (candidate: string): boolean => candidate === label
+      : label;
   const matches = state.options.flatMap((option, index) =>
-    option.label === label ? [index] : [],
+    matchesLabel(option.label) ? [index] : [],
   );
   const [targetIndex, ...others] = matches;
   if (targetIndex === undefined)
@@ -613,6 +764,10 @@ function editableValueLength(this: Element): number | null {
 
 function isFocused(this: Element): boolean {
   return document.activeElement === this;
+}
+
+function isConnected(this: Element): boolean {
+  return this.isConnected;
 }
 
 function isFullySelected(

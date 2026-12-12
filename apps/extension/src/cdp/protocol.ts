@@ -12,7 +12,28 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** Creates a private execution context in the main frame; page scripts cannot reach its globals. */
+/** Path of the replay helper bundle in the extension package (vite.replay.config.ts). */
+const pageBundlePath = "replay-page.js";
+let pageBundle: Promise<string> | undefined;
+
+/** The replay helpers' source, read once from the extension package. */
+function loadPageBundle(): Promise<string> {
+  pageBundle ??= fetch(chrome.runtime.getURL(pageBundlePath))
+    .then(async (response) => {
+      if (!response.ok) throw new Error("replay helpers missing");
+      return response.text();
+    })
+    .catch((error: unknown) => {
+      pageBundle = undefined;
+      throw error;
+    });
+  return pageBundle;
+}
+
+/**
+ * Creates a private execution context in the main frame (page scripts cannot reach its globals)
+ * and installs the replay helpers in it. Called again for every new document.
+ */
 export async function createIsolatedWorld(
   session: CdpSession,
 ): Promise<number> {
@@ -35,6 +56,28 @@ export async function createIsolatedWorld(
       "none",
       "isolated world id missing",
     );
+  let source: string;
+  try {
+    source = await loadPageBundle();
+  } catch {
+    throw new StopError(
+      "cdp_command_failed",
+      "none",
+      "replay helpers unavailable",
+    );
+  }
+  const installed = await session.query("Runtime.evaluate", {
+    expression: source,
+    contextId,
+    returnByValue: true,
+    silent: true,
+  });
+  if (!isRecord(installed) || installed.exceptionDetails !== undefined)
+    throw new StopError(
+      "cdp_command_failed",
+      "none",
+      "replay helpers failed to install",
+    );
   return contextId;
 }
 
@@ -44,12 +87,14 @@ async function call(
   fn: PageFunction,
   args: readonly CallArgument[],
   returnByValue: boolean,
+  awaitPromise = false,
 ): Promise<Record<string, unknown>> {
   const response = await session.query("Runtime.callFunctionOn", {
     ...target,
     functionDeclaration: fn.toString(),
     arguments: args,
     returnByValue,
+    awaitPromise,
     objectGroup: session.objectGroup,
   });
   if (!isRecord(response) || !isRecord(response.result)) {
@@ -75,8 +120,9 @@ export async function callForValue(
   target: CallTarget,
   fn: PageFunction,
   args: readonly CallArgument[] = [],
+  awaitPromise = false,
 ): Promise<unknown> {
-  return (await call(session, target, fn, args, true)).value;
+  return (await call(session, target, fn, args, true, awaitPromise)).value;
 }
 
 /** Returns a retained object id (released with the session's object group), or undefined for null/undefined. */

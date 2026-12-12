@@ -1,39 +1,7 @@
-/** Why an execution stopped. Every non-success terminal path maps to exactly one reason. */
-export type StopReason =
-  | "attach_failed"
-  | "target_not_foreground"
-  | "target_changed"
-  | "cdp_command_failed"
-  | "cdp_timeout"
-  | "debugger_detached"
-  | "cancelled"
-  | "target_not_found"
-  | "ambiguous_target"
-  | "target_hidden"
-  | "target_disabled"
-  | "sensitive_target"
-  | "unsupported_target"
-  | "focus_lost"
-  | "target_outside_viewport"
-  | "target_obstructed"
-  | "target_moving"
-  | "target_unstable"
-  | "dispatch_outcome_unknown"
-  | "delivery_not_verified"
-  | "effect_not_verified";
+import type { DispatchState, StopReason } from "@show-me-once/shared";
 
-/**
- * What is known about this step's effect on the page when it stopped, from least to most.
- * - none: nothing that changes page state was sent.
- * - preparatory: only preparation was sent (scroll into view, pointer move, focus). These are real
- *   browser interactions and can trigger page handlers (hover menus, scroll listeners); the intended
- *   action (press, key, text) was not sent.
- * - dispatched: the intended action was delivered; its effect is not undone by stopping.
- * - in_flight_unknown: an action command was sent but its completion was not observed; it may or may
- *   not have taken effect, and a gesture may have been completed to avoid a held button or key.
- */
-export type DispatchState =
-  "none" | "preparatory" | "dispatched" | "in_flight_unknown";
+/** Stop reasons and dispatch states are shared contracts (packages/shared/src/run.ts). */
+export type { DispatchState, StopReason };
 
 const dispatchRank: Record<DispatchState, number> = {
   none: 0,

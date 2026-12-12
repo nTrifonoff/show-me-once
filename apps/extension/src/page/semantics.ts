@@ -146,7 +146,7 @@ export function roleOf(element: Element): string {
 }
 
 /** Visible-ish text of a node, skipping form controls (so a label wrapping a select excludes its options). */
-function textOf(node: Node): string {
+export function textOf(node: Node): string {
   let text = "";
   for (const child of Array.from(node.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) text += child.textContent ?? "";
@@ -294,7 +294,7 @@ function nameOf(element: Element): string {
   );
 }
 
-function sectionOf(element: Element): string | null {
+export function sectionOf(element: Element): string | null {
   let current: Element | null = element;
   for (let depth = 0; current !== null && depth < 8; depth += 1) {
     if (current instanceof HTMLFieldSetElement) {
@@ -315,7 +315,7 @@ function sectionOf(element: Element): string | null {
   return null;
 }
 
-function containerOf(element: Element): string | null {
+function containerOf(element: Element, limit: number): string | null {
   const container = element.parentElement?.closest(containerSelector);
   if (container === null || container === undefined) return null;
   const labelled = nameOf(container);
@@ -325,13 +325,19 @@ function containerOf(element: Element): string | null {
   const firstCell =
     container instanceof HTMLTableRowElement ? container.cells[0] : undefined;
   if (firstCell !== undefined && !firstCell.contains(element))
-    return textOf(firstCell).slice(0, 80) || null;
-  return textOf(container).slice(0, 80) || null;
+    return textOf(firstCell).slice(0, limit) || null;
+  return textOf(container).slice(0, limit) || null;
 }
 
 type Context = Fingerprint["context"];
 
-function contextOf(element: Element): Context {
+/** Recorded container text is cut at this length; replay compares longer text as a prefix. */
+export const containerTextLimit = 80;
+
+function contextOf(
+  element: Element,
+  containerLimit: number = containerTextLimit,
+): Context {
   const ownForm =
     element instanceof HTMLInputElement ||
     element instanceof HTMLSelectElement ||
@@ -366,7 +372,7 @@ function contextOf(element: Element): Context {
             name: screenText(nameOf(landmark)),
           },
     section: screenNullable(sectionOf(element)),
-    container: screenNullable(containerOf(element)),
+    container: screenNullable(containerOf(element, containerLimit)),
   };
 }
 
@@ -461,8 +467,21 @@ function evidenceOf(
   };
 }
 
-/** Fingerprint with every persisted string screened. Called synchronously in the event handler. */
-export function fingerprint(element: Element): Fingerprint {
+/** What identifies an element: everything in a fingerprint except diagnostics. */
+export type Identity = Omit<
+  Fingerprint,
+  "v" | "selector" | "evidence" | "frame"
+>;
+
+/**
+ * Identity with every string screened for secrets (not yet for typed values). Recording persists
+ * it (after the worker screens typed values); replay compares it with the recorded identity.
+ * `containerLimit`: replay reads the whole container text, recording cuts it.
+ */
+export function identityOf(
+  element: Element,
+  containerLimit: number = containerTextLimit,
+): Identity & { testIdRaw: string | undefined } {
   const role = roleOf(element);
   const { name: rawName, source } = accessibleName(element);
   const name = screenText(rawName);
@@ -485,13 +504,11 @@ export function fingerprint(element: Element): Fingerprint {
   const autocomplete = element.getAttribute("autocomplete");
   if (autocomplete !== null && autocomplete.trim() !== "")
     attributes.autocomplete = screenText(autocomplete, 100);
-  const context = contextOf(element);
   const type =
     element instanceof HTMLInputElement && /^[a-z-]{1,20}$/.test(element.type)
       ? element.type
       : null;
   return {
-    v: 1,
     tag: /^[a-z][a-z0-9-]{0,40}$/.test(element.localName)
       ? element.localName
       : "unknown",
@@ -500,9 +517,24 @@ export function fingerprint(element: Element): Fingerprint {
     name,
     nameSource: source,
     attributes,
-    context,
-    selector: screenText(cssSelector(element, testId), 500),
-    evidence: evidenceOf(element, role, name, context),
+    context: contextOf(element, containerLimit),
+    testIdRaw: testId,
+  };
+}
+
+/** Fingerprint with every persisted string screened. Called synchronously in the event handler. */
+export function fingerprint(element: Element): Fingerprint {
+  const { testIdRaw, ...identity } = identityOf(element);
+  return {
+    v: 1,
+    ...identity,
+    selector: screenText(cssSelector(element, testIdRaw), 500),
+    evidence: evidenceOf(
+      element,
+      identity.role,
+      identity.name,
+      identity.context,
+    ),
     frame: "top",
   };
 }

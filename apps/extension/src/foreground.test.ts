@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunResult } from "./cdp/run.js";
 import { StopError } from "./cdp/stop.js";
 import {
+  createPendingForeground,
   prepareForeground,
   runPrepared,
   type FocusListener,
   type ForegroundDeps,
+  type ForegroundOptions,
 } from "./foreground.js";
 
 interface FakeTab {
@@ -64,10 +66,15 @@ function fakeBrowser() {
   return { deps, tabs, focused, calls, behaviour, listeners, setFocus };
 }
 
-const options = { timeoutMs: 2000, isUnchanged: () => true };
+let options: ForegroundOptions;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  options = {
+    timeoutMs: 2000,
+    isUnchanged: () => true,
+    pending: createPendingForeground(),
+  };
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -273,5 +280,63 @@ describe("runPrepared", () => {
         () => Promise.resolve(completed),
       ),
     ).rejects.toThrow("bug");
+  });
+});
+
+describe("unsettled activation and focus requests", () => {
+  it("refuses a new preparation while a timed-out focus request may still complete, and allows it once settled", async () => {
+    const browser = fakeBrowser();
+    let complete: () => void = () => undefined;
+    browser.behaviour.focus = () =>
+      new Promise<void>((resolve) => {
+        complete = resolve;
+      });
+    const first = prepareForeground(
+      4,
+      new AbortController().signal,
+      browser.deps,
+      options,
+    );
+    const firstOutcome = expect(first).rejects.toMatchObject({
+      reason: "target_not_foreground",
+      detail: "window focus timed out",
+    });
+    await vi.advanceTimersByTimeAsync(options.timeoutMs);
+    await firstOutcome;
+    expect(options.pending.size()).toBe(1);
+
+    // The late request could still bring window 20 to the front: nothing new is prepared meanwhile.
+    browser.calls.length = 0;
+    await expect(
+      prepareForeground(1, new AbortController().signal, browser.deps, options),
+    ).rejects.toMatchObject({
+      reason: "target_not_foreground",
+      dispatch: "none",
+      detail: "an earlier activation or focus request is unsettled",
+    });
+    expect(browser.calls).toEqual([]);
+
+    // It completes late (focus moves to window 20); then preparation is possible again.
+    complete();
+    browser.setFocus(20);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(options.pending.size()).toBe(0);
+    browser.behaviour.focus = (windowId) => {
+      browser.setFocus(windowId);
+      return Promise.resolve();
+    };
+    await expect(
+      prepareForeground(1, new AbortController().signal, browser.deps, options),
+    ).resolves.toBeUndefined();
+    expect(browser.calls).toEqual(["activate 1", "focus 10"]);
+  });
+
+  it("a request that fails (rather than times out) is not tracked", async () => {
+    const browser = fakeBrowser();
+    browser.behaviour.focus = () => Promise.reject(new Error("no window"));
+    await expect(
+      prepareForeground(4, new AbortController().signal, browser.deps, options),
+    ).rejects.toMatchObject({ reason: "target_not_foreground" });
+    expect(options.pending.size()).toBe(0);
   });
 });

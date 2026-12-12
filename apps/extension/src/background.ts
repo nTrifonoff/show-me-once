@@ -30,12 +30,14 @@ import {
   type TabChange,
 } from "./agent-authorization.js";
 import {
+  createPendingForeground,
   prepareForeground,
   runPrepared,
   type ForegroundDeps,
 } from "./foreground.js";
 import { createRecorder, type GateMeta } from "./recording/session.js";
 import { createRunGate } from "./run-gate.js";
+import { createRunner } from "./replay/service.js";
 import {
   parseRequest,
   type SpikeRequest,
@@ -45,7 +47,7 @@ import { fillNameSteps, findScenario } from "./spike/scenarios.js";
 
 const platform = navigator.userAgent.includes("Mac") ? "mac" : "other";
 
-/** The single execution gate for the spike page, the agent bridge and recording. */
+/** The single execution gate for the spike page, the agent bridge, recording and replay. */
 const gate = createRunGate<GateMeta>();
 
 /** Recording holds the gate while active, so runs and recordings exclude each other. */
@@ -138,8 +140,10 @@ async function executeAgentRun(
   text: string,
   signal: AbortSignal,
 ): Promise<ExecutionOutcome> {
-  // After a service-worker restart, a recording in progress must hold the gate first.
+  // After a service-worker restart, a recording in progress must hold the gate first, and runs
+  // left by the previous worker are closed (their debugger session detached) before anything else.
   await recorder.ready;
+  await runner.ready;
   const tabId = await authorization.current();
   if (tabId === undefined) {
     recordAuthorization("agent_run_rejected_no_target_tab", undefined);
@@ -177,6 +181,8 @@ async function executeAgentRun(
 // --- Foreground execution (shared by spike-page and agent runs) ---
 
 const foregroundTimeoutMs = 2000;
+/** Timed-out activation and focus requests of any operation (spike page, agent, replay). */
+const pendingForeground = createPendingForeground();
 
 const foregroundDeps: ForegroundDeps = {
   getTab: async (tabId) => {
@@ -200,6 +206,16 @@ const foregroundDeps: ForegroundDeps = {
   onFocusChanged: chrome.windows.onFocusChanged,
 };
 
+/** Replay of saved recordings (side panel now, agent tools in M3); shares the gate. */
+const runner = createRunner({
+  gate,
+  recorderReady: recorder.ready,
+  platform,
+  foreground: foregroundDeps,
+  foregroundTimeoutMs,
+  pendingForeground,
+});
+
 /**
  * Brings the exact target tab to the foreground (active tab, focused window), verifies it, revalidates,
  * then runs. `generation` is the tab's navigation generation when the run was requested.
@@ -216,6 +232,7 @@ function runInForeground(
     async () => {
       await prepareForeground(tabId, signal, foregroundDeps, {
         timeoutMs: foregroundTimeoutMs,
+        pending: pendingForeground,
         isUnchanged: () =>
           authorization.navigationGeneration(tabId) === generation,
       });
@@ -417,6 +434,7 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
         platform,
       };
       await recorder.ready;
+      await runner.ready;
       const generation = authorization.navigationGeneration(request.tabId);
       const visibilityBefore = await visibility(request.tabId);
       const startedAt = new Date();
@@ -436,9 +454,10 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
       return { kind: "run_result", result };
     }
     case "cancel": {
-      // Cancel stops runs only; a recording is stopped from the side panel.
+      // Cancel stops spike and agent runs only; recordings and replays are stopped from the side panel.
+      const source = gate.active()?.source;
       const hadActiveRun =
-        gate.active()?.source !== "recording" && gate.abort();
+        (source === "page" || source === "agent") && gate.abort();
       return { kind: "cancel_ack", hadActiveRun };
     }
     case "status":

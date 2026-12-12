@@ -8,10 +8,10 @@
     "node": ">=22.13.0 <23"
   },
   "scripts": {
-    "build": "vite build --config vite.extension.config.ts && vite build --config vite.content.config.ts && tsc -p apps/mcp-server/tsconfig.build.json",
+    "build": "vite build --config vite.extension.config.ts && vite build --config vite.content.config.ts && vite build --config vite.replay.config.ts && tsc -p apps/mcp-server/tsconfig.build.json",
     "typecheck": "tsc -p apps/extension && tsc -p apps/mcp-server && tsc -p packages/shared && tsc -p tsconfig.json",
     "lint": "eslint .",
-    "format:check": "prettier --check apps packages tests playwright.config.ts eslint.config.js vite.extension.config.ts vite.content.config.ts",
+    "format:check": "prettier --check apps packages tests playwright.config.ts eslint.config.js vite.extension.config.ts vite.content.config.ts vite.replay.config.ts",
     "test": "vitest run apps packages tests/integration",
     "test:e2e": "pnpm build && playwright test",
     "fixture:serve": "node tests/fixtures/serve.mjs"

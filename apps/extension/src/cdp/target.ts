@@ -4,14 +4,28 @@ import {
   callForValue,
   isRecord,
 } from "./protocol.js";
+import type { ReplayPageApi, ResolveSpec } from "../replay/page.js";
 import type { CdpSession } from "./session.js";
 import { StopError, delay, escalate, type StopReason } from "./stop.js";
 
-/** Spike locator: CSS selector plus optional exact accessible-ish name. Not the production locator engine. */
-export interface Locator {
+/** Spike locator (M0 scenarios): CSS selector plus optional exact accessible-ish name. */
+export interface SpikeLocator {
+  kind?: undefined;
   selector: string;
   name?: string;
 }
+
+/**
+ * Production locator: the recorded fingerprint, matched in the page by the replay helpers with the
+ * run's values (memory only). `observed` holds the latest counts, for stop details.
+ */
+export interface SemanticLocator {
+  kind: "semantic";
+  spec: ResolveSpec;
+  observed: { identity: number; matches: number };
+}
+
+export type Locator = SpikeLocator | SemanticLocator;
 
 export interface CandidateInfo {
   visible: boolean;
@@ -138,14 +152,9 @@ async function inspectOnce(
   progress: { scrolled: boolean },
 ): Promise<Inspection> {
   const { session } = ctx;
-  const list = await callForHandle(
-    session,
-    { executionContextId: ctx.contextId },
-    findCandidates,
-    [{ value: locator.selector }, { value: locator.name ?? null }],
-  );
-  if (list === undefined)
-    throw new StopError("cdp_command_failed", "none", "candidate list missing");
+  const found = await findList(ctx, locator);
+  if (found.kind !== "list") return found;
+  const { list } = found;
   const classification = classifyCandidates(
     parseCandidates(
       await callForValue(session, { objectId: list }, describeCandidates),
@@ -156,12 +165,13 @@ async function inspectOnce(
   const objectId = await callForHandle(
     session,
     { objectId: list },
-    firstElement,
+    onlyElement,
   );
   if (objectId === undefined)
     return { kind: "wait", reason: "target_not_found" };
   progress.scrolled = true;
-  await session.query("DOM.scrollIntoViewIfNeeded", { objectId });
+  if (!(await scrollIntoView(session, objectId)))
+    return { kind: "wait", reason: "target_unstable" };
   // Three samples: two can coincide at the turning point of an oscillating animation (observed).
   // Stable geometry does not mean the application finished loading; verification covers that.
   const samples: (Quad[] | undefined)[] = [];
@@ -180,7 +190,134 @@ async function inspectOnce(
     return { kind: "wait", reason: "target_outside_viewport" };
   if (!(await hitTestContains(ctx, objectId, point)))
     return { kind: "wait", reason: "target_obstructed" };
+  // Identity must still be unique, and the same element, after sampling.
+  if (!(await identityConfirmed(ctx, locator, objectId)))
+    return { kind: "wait", reason: "target_unstable" };
   return { kind: "ready", target: { objectId, point } };
+}
+
+/**
+ * Scrolls the target into view. False when Chrome refused because the node has left the document
+ * (redrawn since it was found; nothing was sent to it): the caller resolves it again. Any other
+ * failure propagates.
+ */
+export async function scrollIntoView(
+  session: CdpSession,
+  objectId: string,
+): Promise<boolean> {
+  try {
+    await session.query("DOM.scrollIntoViewIfNeeded", { objectId });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof StopError &&
+      error.reason === "cdp_command_failed" &&
+      !(await callForBoolean(session, { objectId }, isConnectedNode))
+    )
+      return false;
+    throw error;
+  }
+}
+
+type Found =
+  | { kind: "list"; list: string }
+  | { kind: "wait" | "stop"; reason: StopReason };
+
+/**
+ * Every element that matches the locator, as a retained array handle. Semantic locators also stop
+ * on a sensitive identity match or too many candidates; context-only differences keep waiting.
+ */
+async function findList(ctx: TargetContext, locator: Locator): Promise<Found> {
+  const { session } = ctx;
+  if (locator.kind !== "semantic") {
+    const list = await callForHandle(
+      session,
+      { executionContextId: ctx.contextId },
+      findCandidates,
+      [{ value: locator.selector }, { value: locator.name ?? null }],
+    );
+    if (list === undefined)
+      throw new StopError(
+        "cdp_command_failed",
+        "none",
+        "candidate list missing",
+      );
+    return { kind: "list", list };
+  }
+  const resolution = await callForHandle(
+    session,
+    { executionContextId: ctx.contextId },
+    resolveSemantic,
+    [{ value: JSON.stringify(locator.spec) }],
+  );
+  if (resolution === undefined)
+    throw new StopError("cdp_command_failed", "none", "resolution missing");
+  const summary = await callForValue(
+    session,
+    { objectId: resolution },
+    summarizeResolution,
+  );
+  if (
+    !isRecord(summary) ||
+    typeof summary.identity !== "number" ||
+    typeof summary.matches !== "number" ||
+    typeof summary.tooMany !== "boolean" ||
+    typeof summary.sensitive !== "boolean"
+  )
+    throw new StopError("cdp_command_failed", "none", "malformed resolution");
+  locator.observed = { identity: summary.identity, matches: summary.matches };
+  if (summary.tooMany) return { kind: "stop", reason: "too_many_candidates" };
+  if (summary.sensitive) return { kind: "stop", reason: "sensitive_target" };
+  const list = await callForHandle(
+    session,
+    { objectId: resolution },
+    resolutionElements,
+  );
+  if (list === undefined)
+    throw new StopError("cdp_command_failed", "none", "candidate list missing");
+  return { kind: "list", list };
+}
+
+/** True when the locator resolves to exactly one element and it is `objectId`. */
+export async function identityConfirmed(
+  ctx: TargetContext,
+  locator: Locator,
+  objectId: string,
+): Promise<boolean> {
+  const found = await findList(ctx, locator);
+  if (found.kind === "stop") throw new StopError(found.reason);
+  if (found.kind !== "list") return false;
+  return callForBoolean(ctx.session, { objectId: found.list }, isOnly, [
+    { objectId },
+  ]);
+}
+
+/**
+ * The single element the locator resolves to right now (no geometry or interactability checks),
+ * for verification after an action; undefined when there is not exactly one.
+ */
+export async function findUnique(
+  ctx: TargetContext,
+  locator: Locator,
+): Promise<string | undefined> {
+  const found = await findList(ctx, locator);
+  if (found.kind !== "list") return undefined;
+  return callForHandle(ctx.session, { objectId: found.list }, onlyElement);
+}
+
+/** Number of elements the locator resolves to right now. */
+export async function countMatches(
+  ctx: TargetContext,
+  locator: Locator,
+): Promise<number | undefined> {
+  const found = await findList(ctx, locator);
+  if (found.kind !== "list") return undefined;
+  const length = await callForValue(
+    ctx.session,
+    { objectId: found.list },
+    listLength,
+  );
+  return typeof length === "number" ? length : undefined;
 }
 
 /**
@@ -341,18 +478,13 @@ function findCandidates(selector: string, name: string | null): Element[] {
   );
 }
 
+/** Sensitivity comes from the replay helpers (the recorder's detector); missing helpers throw. */
 function describeCandidates(this: Element[]): CandidateInfo[] {
-  const sensitiveName =
-    /pass(word)?|otp|one.?time|secret|token|cvv|cvc|card.?number|security.?code/i;
+  const api = (globalThis as { __showMeOnceReplay?: ReplayPageApi })
+    .__showMeOnceReplay;
+  if (api === undefined) throw new Error("replay helpers missing");
   return this.map((element) => {
     const rect = element.getBoundingClientRect();
-    const autocomplete = element.getAttribute("autocomplete") ?? "";
-    const sensitive =
-      (element instanceof HTMLInputElement && element.type === "password") ||
-      /\b(current-password|new-password|one-time-code|cc-[a-z-]+)\b/.test(
-        autocomplete,
-      ) ||
-      sensitiveName.test(`${element.id} ${element.getAttribute("name") ?? ""}`);
     return {
       visible:
         element.checkVisibility({ visibilityProperty: true }) &&
@@ -361,17 +493,60 @@ function describeCandidates(this: Element[]): CandidateInfo[] {
       disabled:
         element.matches(":disabled") ||
         element.getAttribute("aria-disabled") === "true",
-      sensitive,
+      sensitive: api.isSensitive(element),
     };
   });
+}
+
+/** `spec` is a JSON-encoded ResolveSpec (see the replay page API). */
+function resolveSemantic(spec: string): unknown {
+  const api = (globalThis as { __showMeOnceReplay?: ReplayPageApi })
+    .__showMeOnceReplay;
+  if (api === undefined) throw new Error("replay helpers missing");
+  return api.resolve(spec);
+}
+
+function summarizeResolution(this: {
+  elements: Element[];
+  identity: number;
+  tooMany: boolean;
+  sensitive: boolean;
+}): {
+  identity: number;
+  matches: number;
+  tooMany: boolean;
+  sensitive: boolean;
+} {
+  return {
+    identity: this.identity,
+    matches: this.elements.length,
+    tooMany: this.tooMany,
+    sensitive: this.sensitive,
+  };
+}
+
+function resolutionElements(this: { elements: Element[] }): Element[] {
+  return this.elements;
+}
+
+function isOnly(this: Element[], element: Element): boolean {
+  return this.length === 1 && this[0] === element;
+}
+
+function onlyElement(this: Element[]): Element | undefined {
+  return this.length === 1 ? this[0] : undefined;
+}
+
+function listLength(this: Element[]): number {
+  return this.length;
 }
 
 function asList(this: Element): Element[] {
   return [this];
 }
 
-function firstElement(this: Element[]): Element | undefined {
-  return this[0];
+function isConnectedNode(this: Node): boolean {
+  return this.isConnected;
 }
 
 function containsNode(this: Node, other: Node): boolean {

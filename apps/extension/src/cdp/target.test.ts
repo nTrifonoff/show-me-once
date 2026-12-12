@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { attachSession, type DebuggerTransport } from "./session.js";
 import {
   classifyCandidates,
   clippedCenter,
   sameQuads,
+  scrollIntoView,
   type CandidateInfo,
 } from "./target.js";
 
@@ -74,5 +76,55 @@ describe("geometry", () => {
     expect(
       clippedCenter([-50, 20, -10, 20, -10, 60, -50, 60], viewport),
     ).toBeUndefined();
+  });
+});
+
+describe("scrollIntoView", () => {
+  /** Chrome refuses to scroll a node outside the document; `connected` is what the page reports. */
+  async function sessionWhere(connected: boolean) {
+    const sent: string[] = [];
+    const transport: DebuggerTransport = {
+      attach: vi.fn(() => Promise.resolve()),
+      detach: vi.fn(() => Promise.resolve()),
+      sendCommand: vi.fn(
+        (_target: chrome.debugger.Debuggee, method: string) => {
+          sent.push(method);
+          return method === "DOM.scrollIntoViewIfNeeded"
+            ? Promise.reject(new Error("Node is detached from document"))
+            : Promise.resolve({
+                result: { type: "boolean", value: connected },
+              });
+        },
+      ),
+      onDetach: {
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      },
+    };
+    const session = await attachSession(1, new AbortController().signal, {
+      commandTimeoutMs: 1000,
+      cleanupTimeoutMs: 200,
+      transport,
+    });
+    return { session, sent };
+  }
+
+  it("reports a target that left the document so that it is resolved again", async () => {
+    const { session, sent } = await sessionWhere(false);
+    await expect(scrollIntoView(session, "node-1")).resolves.toBe(false);
+    expect(sent).toEqual([
+      "DOM.scrollIntoViewIfNeeded",
+      "Runtime.callFunctionOn",
+    ]);
+    await session.close();
+  });
+
+  it("keeps the failure when the target is still in the document", async () => {
+    const { session } = await sessionWhere(true);
+    await expect(scrollIntoView(session, "node-1")).rejects.toMatchObject({
+      reason: "cdp_command_failed",
+      dispatch: "none",
+    });
+    await session.close();
   });
 });

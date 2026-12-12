@@ -212,10 +212,20 @@ export async function attachSession(
           resolve(result);
         },
         (error: unknown) => {
+          const message = errorMessage(error);
+          // Detached without an onDetach event (e.g. by another part of this extension): the
+          // session is gone; later commands are refused like after a reported detach. Chrome
+          // rejects a command that was in flight at that moment with "Detached while handling
+          // command." and later ones with "Debugger is not attached to the tab …".
+          if (/not attached|detached while handling/i.test(message)) {
+            detachReason ??= "not attached";
+            fail("detached", "debugger_detached", `${method}: ${message}`);
+            return;
+          }
           fail(
             "error",
             sendsInput ? "dispatch_outcome_unknown" : "cdp_command_failed",
-            `${method}: ${errorMessage(error)}`,
+            `${method}: ${message}`,
           );
         },
       );
