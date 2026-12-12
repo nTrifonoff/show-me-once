@@ -110,6 +110,8 @@ interface Harness {
   catalogs: CatalogState[];
   setToken(token: string): void;
   setLibrary(entries: CatalogEntry[]): void;
+  /** While true, reading the library fails (storage unavailable). */
+  setLibraryFails(fails: boolean): void;
 }
 
 function startClient(options: {
@@ -124,6 +126,7 @@ function startClient(options: {
 }): Harness {
   let token = options.token;
   let library = [entry];
+  let libraryFails = false;
   const statuses: BridgeStatus[] = [];
   const executions: string[] = [];
   const catalogs: CatalogState[] = [];
@@ -136,7 +139,10 @@ function startClient(options: {
       executions.push(request.args.greeting ?? "");
       return options.execute?.(request, signal) ?? Promise.resolve(completed);
     },
-    loadCatalog: () => Promise.resolve(library),
+    loadCatalog: () =>
+      libraryFails
+        ? Promise.reject(new Error("storage unavailable"))
+        : Promise.resolve(library),
     onStatus: (status) => statuses.push(status),
     onCatalog: (state) => catalogs.push(state),
     log: (message) => logs.push(message),
@@ -161,6 +167,9 @@ function startClient(options: {
     },
     setLibrary: (entries) => {
       library = entries;
+    },
+    setLibraryFails: (fails) => {
+      libraryFails = fails;
     },
   };
 }
@@ -338,6 +347,38 @@ describe("extension client with the real server", () => {
     });
     expect(harness.catalogs).toEqual([1, 2, "too_large"]);
     expect(bridge.isConnected()).toBe(true);
+  });
+
+  it("a catalog that cannot be published never leaves the previous one offered as current", async () => {
+    const token = disposableToken();
+    const bridge = await startServer(token);
+    const harness = startClient({
+      token,
+      port: bridge.port() ?? 0,
+      openSocket: wsOpenSocket,
+    });
+    expect(await bridge.waitForCatalog()).toEqual([entry]);
+    const second = { ...entry, recordingId: crypto.randomUUID(), inputs: [] };
+    harness.setLibrary([entry, second]);
+    harness.setLibraryFails(true);
+    harness.client.publishCatalog();
+    // The connection is dropped, and the server's catalog with it.
+    await vi.waitFor(() => {
+      expect(bridge.catalog()).toBeUndefined();
+    });
+    expect(logs).toContain(
+      "closing bridge connection: could not publish the catalog",
+    );
+    // Reconnects keep failing to publish: the old catalog never comes back meanwhile.
+    for (let sample = 0; sample < 10; sample += 1) {
+      await settle(30);
+      expect(bridge.catalog()).toBeUndefined();
+    }
+    harness.setLibraryFails(false);
+    await vi.waitFor(() => {
+      expect(bridge.catalog()).toEqual([entry, second]);
+    });
+    expect(harness.catalogs.at(-1)).toBe(2);
   });
 
   it("refuses a server holding another token (e.g. the old token after a pairing reset); nothing executes", async () => {

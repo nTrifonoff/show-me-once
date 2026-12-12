@@ -87,6 +87,7 @@ export const clientCloseCodes = {
   handshakeTimeout: 4408,
   heartbeatTimeout: 4410,
   unsupportedVersion: 4426,
+  catalogUnavailable: 4503,
   stopped: 4000,
 } as const;
 
@@ -124,10 +125,10 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
   let publications: Promise<void> = Promise.resolve();
 
   function publishCatalog(): void {
-    publications = publications
-      .then(async () => {
-        const connection = current;
-        if (connection?.phase !== "ready") return;
+    publications = publications.then(async () => {
+      const connection = current;
+      if (connection?.phase !== "ready") return;
+      try {
         const recordings = await deps.loadCatalog();
         if (current !== connection) return;
         const fits =
@@ -140,10 +141,20 @@ export function createBridgeClient(deps: BridgeClientDeps): BridgeClient {
           recordings: fits ? recordings : null,
         });
         deps.onCatalog(fits ? recordings.length : "too_large");
-      })
-      .catch(() => {
-        deps.log("could not publish the catalog");
-      });
+      } catch {
+        // The server would keep offering the previous catalog as current. Drop the connection
+        // instead: the server forgets that catalog with it, and the reconnect publishes anew.
+        // An agent run on this connection is stopped like on any other disconnect.
+        if (current === connection)
+          close(
+            connection,
+            clientCloseCodes.catalogUnavailable,
+            "could not publish the catalog",
+          );
+      }
+    });
+    // Keeps the chain usable for the next publication whatever happened.
+    publications = publications.catch(() => undefined);
   }
 
   /** Check-and-reserve a request id before executing. Chained, so two requests never interleave. */
