@@ -489,6 +489,69 @@ test("an agent run is cancelled by the panel's Stop, by switching agent runs off
   expect(await savedRuns(recorder)).toHaveLength(4);
 });
 
+test("resetting the pairing in the side panel stops the agent run and turns agent runs off; a server paired anew must be allowed again", async ({
+  recorder,
+  mcp,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  const orderTool = toolNameFor(await recordOrder(recorder), "Place order");
+  await mcp.tools((list) => list.length === 1);
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${recorder.extensionId}/sidepanel.html`);
+  await expect(panel.getByLabel(/Allow agent runs/)).toBeChecked();
+  await setReplayMode(context, "no-form");
+  const seen = new Set<string>();
+
+  const pending = mcp.call(orderTool, values);
+  const runId = await runningFirstStep(recorder, seen);
+  await panel.getByRole("button", { name: "Show setup command" }).click();
+  await panel.getByRole("button", { name: "Reset pairing…" }).click();
+  await panel.getByRole("button", { name: "Reset", exact: true }).click();
+
+  // The old connection is dropped with its request: the caller learns nothing more than that.
+  expect(await pending).toMatchObject({
+    outcome: "unknown",
+    reason: "bridge_disconnected",
+    isError: true,
+  });
+  await expect
+    .poll(async () => (await savedRuns(recorder)).find((r) => r.id === runId))
+    .toEqual({ id: runId, status: "cancelled" });
+  const run = await savedRun(recorder, runId);
+  expect(run.steps[0]?.status).not.toBe("passed");
+  const stored = await panel.evaluate(() =>
+    chrome.storage.local.get(["pairingToken", "agentRunsAllowed"]),
+  );
+  expect(stored.agentRunsAllowed).toBe(false);
+  expect(typeof stored.pairingToken).toBe("string");
+  expect(stored.pairingToken).not.toBe(mcp.token);
+  await expect(panel.getByLabel(/Allow agent runs/)).not.toBeChecked();
+
+  // A server with the new token connects and lists the tools, but runs nothing until allowed.
+  await mcp.close();
+  const paired = await startServer(
+    recorder.extensionId,
+    String(stored.pairingToken),
+  );
+  try {
+    await paired.tools((list) => list.length === 1);
+    const pages = context.pages().length;
+    const runs = (await savedRuns(recorder)).length;
+    expect(await paired.call(orderTool, values)).toMatchObject({
+      outcome: "rejected",
+      reason: "agent_runs_off",
+      isError: true,
+    });
+    expect(context.pages()).toHaveLength(pages);
+    expect(await savedRuns(recorder)).toHaveLength(runs);
+    expect(paired.stderr()).not.toContain(String(stored.pairingToken));
+  } finally {
+    await paired.close();
+  }
+  await panel.close();
+});
+
 test("one operation at a time: agent calls are refused while recording or during a panel run, panel runs during an agent run", async ({
   recorder,
   mcp,

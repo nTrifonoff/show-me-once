@@ -180,15 +180,22 @@ export function AgentAccess(): ReactNode {
           {confirmReset ? (
             <div className="actions small">
               New token? Then run <code>claude mcp remove show-me-once</code>{" "}
-              and add the server again.
+              and add the server again. Agent runs are turned off (an agent run
+              in progress stops) until you allow them again.
               <button
                 type="button"
                 className="button danger"
                 onClick={() => {
                   setConfirmReset(false);
                   setCommand(undefined);
+                  setSettings((previous) => ({ ...previous, allowed: false }));
+                  // One write: a server paired with the new token never finds agent runs still
+                  // allowed. The worker reconnects and aborts agent runs on this change.
                   chrome.storage.local
-                    .set({ pairingToken: randomToken() })
+                    .set({
+                      pairingToken: randomToken(),
+                      agentRunsAllowed: false,
+                    })
                     .catch(report);
                 }}
               >
