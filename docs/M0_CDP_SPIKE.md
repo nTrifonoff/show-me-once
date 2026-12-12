@@ -150,6 +150,10 @@ Automated = Playwright/Vitest in bundled Chromium 159. Manual = installed Chrome
 
 ## Manual validation in installed Chrome
 
+> Since M1 the extension is named "Show Me Once" and its toolbar icon opens the side panel. Wherever these steps
+> say "click the toolbar icon on that tab", open the side panel on that tab and click **Developer: CDP spike page**
+> at its bottom; the spike page opens bound to that tab, as before.
+
 Prerequisites: `pnpm install`, `pnpm build`. Keep `pnpm fixture:serve` running in a terminal
 (serves `http://127.0.0.1:4178/cdp-spike.html` on loopback only).
 

@@ -1,8 +1,9 @@
 # Milestones
-0. Minimal MV3 CDP spike: trusted mouse/key/input, native controls, rerender, detach; test Playwright coexistence. Early authenticated MCP bridge spike and actual Claude invocation. Do not build full UI first.
-1. Record and replay: text coalescing, safe locators, action verification, changed inputs, local persistence, side panel.
-2. Reliability/security: ambiguity, redraw, cancellation, interruption, screenshot sanitization and explicit stop reasons.
-3. MCP integration: dynamic tools, same executor, authentication and lifecycle.
-4. Export/viewer: self-contained recording/run timeline, hosted static page.
+Numbering as used since M1 (the original plan grouped recording and replay as milestone 1).
+0. M0 / M0b (done): minimal MV3 CDP spike (trusted mouse/key/input, native controls, rerender, detach, Playwright coexistence); authenticated MCP bridge spike and actual Claude invocation.
+1. M1 Production recording (implemented): workspace, side panel, recording lifecycle, semantic capture, fingerprints, inputs without values, safe screenshots, IndexedDB.
+2. M2 Replay: run form with input values, target resolution with ambiguity stops, action verification from recorded evidence, cancellation, interruption, run timeline with explicit stop reasons.
+3. M3 MCP integration: one dynamic tool per recording, same executor, authentication and lifecycle; bridge contracts in packages/shared.
+4. M4 Export/viewer: self-contained recording/run timeline, hosted static page.
 5. Release: real-site samples, fresh install, CI, docs, demo and candidate report.
-Friday: prove CDP, core loop, early bridge. Saturday: robust core and real agent invocation. Sunday: viewer, samples, security, release rehearsal. Monday: final verification and submission buffer. Do not sacrifice required functionality for polish.
+Deadline Monday: do not sacrifice required functionality for polish.

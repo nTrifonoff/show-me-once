@@ -126,6 +126,9 @@ model OS window focus, so focus behaviour is validated manually in installed Chr
 
 ## Pairing and setup (Windows)
 
+> Since M1 the toolbar icon opens the side panel: wherever these steps say "click the extension's toolbar icon on
+> that tab", open the side panel on that tab and click **Developer: CDP spike page** at its bottom.
+
 Prerequisites: Node 22, pnpm, Chrome, Claude Code. From the repository root: `pnpm install` and `pnpm build`.
 
 1. `chrome://extensions` → Developer mode → **Load unpacked** → `dist/extension` (or **Reload** if already

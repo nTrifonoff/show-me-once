@@ -1,6 +1,49 @@
 # Security requirements
 Treat page content, imported files and MCP messages as untrusted. Do not capture passwords, OTPs, payment credentials, tokens or known sensitive fields. Block sensitive workflows before persistence; do not capture raw keystrokes globally. Do not persist input values; sanitize URLs, labels, attributes, errors and logs. Fixed option values also require screening.
 Screenshots: redact sensitive regions and entered values before persistence/export; suppress capture when safe redaction cannot be established. Never persist raw capture. Avoid authenticated/sensitive sites in demos. Arbitrary secrets in images or page content cannot be reliably detected; document residual risk and conservative exclusions rather than claim universal protection.
+Recording (M1, implemented): no typed value is stored, exported, logged or sent to the panel; every text field
+becomes an input supplied at replay. Typed values exist only in memory while recording, to keep them out of what
+is persisted: values of ordinary text fields in the recorded page and in the service worker (which hands them to
+each later document of the same recording and drops them when recording ends); values of sensitive fields only in
+the page where they were typed. Every page-derived string (names, attributes, context, selectors, option and marker
+labels, page and destination URLs) is screened for typed values before it reaches state, replacing them with an
+input reference `{{in_…}}` or `[typed]`; a destination URL that contained a typed value is never a fixed
+destination. If the in-memory values are lost (worker restart after typing) or exceed their bounds, the recording
+ends (`interrupted` or `privacy_stop`) rather than continue unscreened. After a sensitive value was typed, the
+recording stops with `privacy_stop` when another document loads, before anything from it is read; within the same
+page it continues with the sensitive value screened out of screenshots, events and URLs, and stops if the page URL
+comes to contain it. Values entered in unsupported controls (date, time, range, color, rich text, file names) are
+tracked and screened like typed text. The worker keep-alive (an extension API call every 20 s) runs only while
+recording. Only literal echoes are recognized (see M1_RECORDING.md, "Typed values"). Sensitive fields (password type, sensitive autocomplete tokens, sensitive
+words in id/name/label/placeholder, page masking conventions such as `data-private` or `.fs-mask`) become markers
+with no label, fingerprint or screenshot. URLs are stored as a display form with all parameter values blanked, and
+as an executable form only when sanitization removed nothing. Page titles are not stored per step. All persisted
+text is screened for secret patterns (prefixed API keys, JWT, PEM, Luhn-valid card numbers, high-entropy tokens)
+and validated again by the schema. The draft checkpoint in `chrome.storage.session` holds no values or images.
+Permissions: recording needs `scripting` and `<all_urls>` host access to run the content script on the user's page
+across navigations and `captureVisibleTab`; `sidePanel` for the UI; `webNavigation` for
+`onCreatedNavigationTarget`, the only signal that a new tab was opened *by the page* (link target, `window.open`)
+rather than by the user (Ctrl+T also sets `openerTabId`). It adds the "Read your browsing history" install warning;
+the extension uses only that event, only for the recorded tab, and stores nothing from it but a marker. The broad host permission is a trade-off for
+recording on arbitrary sites: the content script is registered (top frames only) only while a recording runs; in any
+tab other than the recorded one the worker gives it no session and it installs no listeners. Replay still uses only `debugger`.
+
+Screenshot guarantees (M1): a screenshot is stored only if all checks pass, otherwise the step records an omission
+reason. Checks: the redaction scan finished within its bounds (time, elements, text nodes, regions); the recorded
+tab was the active tab of its focused, unminimized window before and after `captureVisibleTab` (which captures the
+window, not a tab), with no activation, focus or navigation event in between; the regions were measured only once two consecutive
+animation frames agreed (the layout was painted), and every frame from the capture request to the re-measure after
+the capture measured the same geometry, scroll and viewport in the same document; the image size matches the
+viewport. Opaque boxes
+(with padding) then cover every editable field whatever it contains, sensitive selects, masked elements, iframes,
+canvas, video, embeds and images ≥ 32 px, text matching secret patterns, and text containing a value typed
+earlier in the recording (substring for 3+ characters, whole token for shorter values). The image is downscaled, re-encoded as WebP and only then stored; the raw
+capture is never stored, logged or sent to the panel. Residual risk, not detected: secrets in ordinary page text
+that match no pattern, text inside images smaller than 32 px, transformed echoes of typed values (truncated,
+reformatted, translated), values typed into date/time/range/color controls or rich-text editors, content that
+changes without changing any measured geometry (for example new text inside an unchanged box). Do not record on pages
+showing confidential information.
+
 Bridge: loopback only, cryptographically random pairing token, exact approved extension origin, authenticate before accepting requests, no token in URLs/logs, validate messages, size/time bounds, reject unauthorized connections. Origin alone is insufficient; local malware is outside threat model. Explicitly select/authorize execution tab and avoid silent retargeting. No remote endpoints.
 Viewer: validate schema/version/size, render text safely, raster-only embedded images, no external fetch or executable imported content.
 Test negative cases with fake secrets; inspect storage, export, logs, screenshots and MCP output. Never use real credentials in tests.
