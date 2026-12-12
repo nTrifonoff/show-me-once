@@ -80,6 +80,41 @@ export function findValueSpans(text: string, forms: readonly string[]): Span[] {
   return spans;
 }
 
+/**
+ * [start, end) spans of `text` that render a form, for screenshot redaction where `text` joins
+ * adjacent text nodes: case-insensitive, any whitespace run in a form matches any run of
+ * whitespace or none in the text (text split across elements often loses or gains spaces), and
+ * short forms only as whole tokens. Broader than `findValueSpans` on purpose: it may cover more,
+ * never less. The form is escaped; it is never treated as a pattern.
+ */
+export function findRenderedValueSpans(
+  text: string,
+  forms: readonly string[],
+): Span[] {
+  const spans: Span[] = [];
+  for (const form of forms) {
+    const words = form
+      .trim()
+      .split(/\s+/u)
+      .filter((word) => word !== "");
+    if (words.length === 0) continue;
+    const body = words.map(escapePattern).join("\\s*");
+    const whole = words.join(" ").length < minSubstringLength;
+    const pattern = new RegExp(
+      whole ? `(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])` : body,
+      "giu",
+    );
+    for (const match of text.matchAll(pattern))
+      if (match[0] !== "")
+        spans.push([match.index, match.index + match[0].length]);
+  }
+  return spans;
+}
+
+const escapePattern = (text: string): string =>
+  // Syntax characters only: in a "u" pattern, escaping anything else is an error.
+  text.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&");
+
 const replacementFor = (inputIds: Set<string | null>): string => {
   const [only] = inputIds;
   return inputIds.size === 1 && typeof only === "string"

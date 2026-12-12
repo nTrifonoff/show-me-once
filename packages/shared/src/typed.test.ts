@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { containsSecret } from "./sanitize.js";
 import {
   clipScreened,
+  findRenderedValueSpans,
   findValueSpans,
   inputReference,
   referencedInputs,
@@ -114,5 +115,46 @@ describe("screenTypedUrl", () => {
         { value: "5", inputId: null },
       ]).url,
     ).toBe("https://shop.example/item/[typed]?size=15");
+  });
+});
+
+describe("findRenderedValueSpans (screenshot redaction over joined text nodes)", () => {
+  it("finds a value split across adjacent nodes, whatever the case", () => {
+    // "Hello, " + "Zeb" + "EDI" + "ah!" joined in document order.
+    expect(findRenderedValueSpans("Hello, ZebEDIah!", ["Zebediah"])).toEqual([
+      [7, 15],
+    ]);
+  });
+
+  it("lets whitespace between words differ or be missing", () => {
+    const text = "Grace\n    Hopper / GraceHopper / grace   hopper";
+    expect(findRenderedValueSpans(text, ["Grace Hopper"])).toEqual([
+      [0, 16],
+      [19, 30],
+      [33, 47],
+    ]);
+  });
+
+  it("matches short values only as whole tokens", () => {
+    expect(findRenderedValueSpans("ab cab ab", ["ab"])).toEqual([
+      [0, 2],
+      [7, 9],
+    ]);
+  });
+
+  it("treats values as text, never as a pattern", () => {
+    expect(
+      findRenderedValueSpans("a.c abc (x)+ [y]", ["a.c", "(x)+", "[y]"]),
+    ).toEqual([
+      [0, 3],
+      [8, 12],
+      [13, 16],
+    ]);
+    expect(findRenderedValueSpans("abc", ["a.c"])).toEqual([]);
+    expect(findRenderedValueSpans("a/b-c\\d", ["a/b-c\\d"])).toEqual([[0, 7]]);
+  });
+
+  it("ignores empty forms", () => {
+    expect(findRenderedValueSpans("text", ["", "   "])).toEqual([]);
   });
 });

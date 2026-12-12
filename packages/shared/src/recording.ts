@@ -139,6 +139,14 @@ export const omissionReasons = [
   "not_applicable",
   /** Values typed earlier (a sensitive field, or values no longer known) cannot be checked here. */
   "privacy_context_unavailable",
+  /** Run screenshots only: the run's screenshot budget is used up. */
+  "storage_limit",
+  /** Run stop only: the user stopped the run; nothing more is read from the page. */
+  "run_cancelled",
+  /** Run stop only: the tab or its debugger session had ended (or the extension restarted). */
+  "session_ended",
+  /** Run stop only: the page did not answer in time; it is not asked again. */
+  "page_unresponsive",
 ] as const;
 export type OmissionReason = (typeof omissionReasons)[number];
 
@@ -180,12 +188,37 @@ export const unsupportedReasons = [
 ] as const;
 export type UnsupportedReason = (typeof unsupportedReasons)[number];
 
+/**
+ * Where new text appeared: the nearest list, table or landmark around it, described without page
+ * text except its section heading. Replay requires exactly one element to match it.
+ */
+export const textScopeSchema = z.strictObject({
+  tag: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+  role: z
+    .string()
+    .regex(/^[a-z]{1,40}$/)
+    .nullable(),
+  id: safeText(100).nullable(),
+  testId: safeText(100).nullable(),
+  /** Stable class tokens (at most three), as further structural identity. */
+  classes: z.array(safeText(60)).max(3),
+  label: safeText().nullable(),
+  section: safeText().nullable(),
+});
+export type TextScope = z.infer<typeof textScopeSchema>;
+
 export const effectsSchema = z.strictObject({
   navigation: z
     .strictObject({
       kind: z.enum(["document", "same_document"]),
-      /** Typed values appear as `{{in_…}}` or `[typed]`; query values are always blank. */
+      /** `destinationDisplay` form (for people): typed parts as references, other query values blank. */
       displayUrl: safeUrl,
+      /**
+       * `destinationEvidence` form, what replay verifies: fixed parameter values kept, typed ones
+       * as references. Null: the destination could not be recorded safely (replay refuses the
+       * step). Absent in recordings made before it existed (also refused).
+       */
+      verifyUrl: safeUrl.nullable().optional(),
       /**
        * The destination contained a typed value: it differs when the input differs, so replay may
        * compare it only after substituting the run's values, never with the recorded destination.
@@ -210,6 +243,20 @@ export const effectsSchema = z.strictObject({
     )
     .max(5)
     .optional(),
+  /**
+   * More elements whose whole text is the value of the input than before the interaction, all
+   * inside `scope`. Counts, not element identity. References the input only; never the value.
+   */
+  textAppeared: z
+    .array(z.strictObject({ inputId, scope: textScopeSchema }))
+    .min(1)
+    .max(5)
+    .optional(),
+  /**
+   * The text field the interaction was on held a typed value and was empty afterwards. Supporting
+   * evidence only: on its own it does not show that the interaction succeeded.
+   */
+  fieldCleared: z.literal(true).optional(),
 });
 export type Effects = z.infer<typeof effectsSchema>;
 
@@ -345,6 +392,11 @@ export const recordingSchema = z
       )
     )
       fail("a step references an unknown input");
+    const appeared = recording.steps.flatMap(
+      (step) => step.effects?.textAppeared?.map((entry) => entry.inputId) ?? [],
+    );
+    if (appeared.some((id) => !defined.has(id)))
+      fail("text evidence references an unknown input");
   });
 export type Recording = z.infer<typeof recordingSchema>;
 
