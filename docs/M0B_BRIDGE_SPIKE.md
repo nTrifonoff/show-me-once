@@ -126,6 +126,10 @@ model OS window focus, so focus behaviour is validated manually in installed Chr
 
 ## Pairing and setup (Windows)
 
+> **Superseded in M3** (see M3_MCP.md): pairing moved to the side panel's **Agent access** section, the spike tool
+> `spike_fill_name` and the per-tab authorization were removed, and the protocol is v2. The steps below describe the
+> spike as it was accepted.
+
 > Since M1 the toolbar icon opens the side panel: wherever these steps say "click the extension's toolbar icon on
 > that tab", open the side panel on that tab and click **Developer: CDP spike page** at its bottom.
 

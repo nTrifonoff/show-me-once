@@ -117,7 +117,12 @@ Source of truth: `packages/shared/src/run.ts` (strict Zod objects; `parseRun` gi
   end time and no unfinished steps; a completed run has every step passed and no stop; any other terminal run has
   a stop.
 
-## Still to be designed
+## Bridge protocol v2 (implemented in M3)
 
-- Bridge (M3): version, request ID, message kind, validated payload; correlate responses, reject duplicate execution
-  requests, bound message sizes. Consolidated into `packages/shared` in M3.
+Defined in `packages/shared/src/bridge.ts` and described in M3_MCP.md ("Bridge protocol v2"): every message has
+`v: 2` and a `type`; server → extension `challenge`, `ready`, `pong`, `run {id, recordingId, args}`, `cancel {id}`;
+extension → server `hello`, `auth`, `ping`, `catalog {recordings | null}`, `result {id, outcome}`. A catalog entry
+is `{recordingId, name, origin, steps, inputs}` with the recording's own limits and input definitions; an outcome is
+`rejected {reason, inputErrors, unexpectedArguments?}` (input-error names are recording input names only),
+`run {runId, status, steps {total, passed}, saved, stop}` or `error`. Strict objects,
+64 KiB frames, UUID request ids; versioned independently of Recording and Run.
