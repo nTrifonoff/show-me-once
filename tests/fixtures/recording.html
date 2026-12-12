@@ -89,6 +89,14 @@
           <label>Article <input name="article" /></label>
           <button type="submit">Open</button>
         </form>
+        <!-- A typed value next to a fixed one: ?find=<value>&status=open. -->
+        <form id="filter" action="/recording-next.html" method="get">
+          <label>Filter <input name="find" /></label>
+          <input type="hidden" name="status" value="open" />
+          <button type="submit">Filter</button>
+        </form>
+        <!-- Enter routes inside the page: #/find/<value> (same-document navigation). -->
+        <label>Jump to <input id="jump" /></label>
       </section>
 
       <section>
@@ -117,8 +125,12 @@
           <button id="swap" type="button"><span>Swap me</span></button>
         </div>
         <button id="toggle" type="button" aria-expanded="false">Menu</button>
+        <!-- Checking filters the list in place: ?only=open (same-document navigation). -->
+        <label><input type="checkbox" id="only-open" /> Only open</label>
         <label>Greeting <input id="greet" /></label>
         <p id="echo" style="font-size: 20px"></p>
+        <!-- The same value split across adjacent elements: no text node holds all of it. -->
+        <p id="echo-split" style="font-size: 20px"></p>
         <a id="spa" href="#/inbox">Inbox</a>
         <a id="next" href="/recording-next.html">Next page</a>
         <a id="popup" href="/recording-next.html" target="_blank"
@@ -186,9 +198,45 @@
       document.getElementById("greet").addEventListener("input", (event) => {
         document.getElementById("echo").textContent =
           "Hello, " + event.target.value + "!";
+        const value = event.target.value;
+        const first = Math.ceil(value.length / 3);
+        const second = Math.ceil((2 * value.length) / 3);
+        const parts = [
+          value.slice(0, first),
+          value.slice(first, second),
+          value.slice(second),
+        ].map((part, i) => {
+          const element = document.createElement(i === 1 ? "b" : "span");
+          element.className = "part";
+          element.textContent = part;
+          return element;
+        });
+        document
+          .getElementById("echo-split")
+          .replaceChildren("Split: ", ...parts, "!");
+      });
+      const onlyOpen = document.getElementById("only-open");
+      onlyOpen.addEventListener("change", () => {
+        sessionStorage.setItem(
+          "onlyOpenChanges",
+          String(Number(sessionStorage.getItem("onlyOpenChanges") ?? 0) + 1),
+        );
+        history.pushState(
+          null,
+          "",
+          onlyOpen.checked ? "?only=open" : location.pathname,
+        );
       });
       const toggle = document.getElementById("toggle");
       toggle.addEventListener("click", () => {
+        // Replay tests: the menu also applies the filter (prefiltered: checked and already at
+        // ?only=open; prechecked: checked, the URL unchanged). No change event fires.
+        const mode = localStorage.getItem("replayMode");
+        if (mode === "prefiltered" || mode === "prechecked") {
+          onlyOpen.checked = true;
+          if (mode === "prefiltered")
+            history.replaceState(null, "", "?only=open");
+        }
         toggle.setAttribute(
           "aria-expanded",
           toggle.getAttribute("aria-expanded") === "true" ? "false" : "true",
@@ -197,6 +245,85 @@
       document.getElementById("card-div").addEventListener("click", () => {
         document.getElementById("log").textContent = "card";
       });
+      // Replay tests: localStorage "navMode" sends the search, article and jump to other places.
+      const navMode = localStorage.getItem("navMode");
+      document.getElementById("search").addEventListener("submit", (event) => {
+        if (navMode === "wrong-query")
+          event.target.elements.q.value = "keyboard";
+      });
+      document.getElementById("filter").addEventListener("submit", (event) => {
+        // Only the fixed value differs: the run value is still in the URL.
+        if (navMode === "wrong-status")
+          event.target.elements.status.value = "closed";
+      });
+      document.getElementById("wiki").addEventListener("submit", (event) => {
+        if (navMode === "substring-path")
+          event.target.elements.article.value += " extra";
+      });
+      document.getElementById("jump").addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        const value =
+          navMode === "wrong-fragment" ? "other" : event.target.value;
+        location.hash = "#/find/" + encodeURIComponent(value);
+      });
+      // Replay tests: localStorage "replayMode" makes the page harder to act on.
+      const replayMode = localStorage.getItem("replayMode");
+      if (replayMode === "slow") {
+        // The order form appears late, then is redrawn as new elements while the run is still
+        // confirming its target (before anything is sent to it).
+        const form = document.getElementById("order");
+        const slot = document.createComment("order");
+        form.replaceWith(slot);
+        setTimeout(() => {
+          slot.replaceWith(form);
+        }, 800);
+        setTimeout(() => {
+          form.replaceWith(form.cloneNode(true));
+        }, 850);
+      }
+      // A run waits for these targets until stopped: the form or the email field never appears.
+      if (replayMode === "no-form") document.getElementById("order").remove();
+      if (replayMode === "no-email") document.getElementById("email").remove();
+      if (replayMode === "moving") {
+        let shifts = 0;
+        const timer = setInterval(() => {
+          shifts += 1;
+          document.body.style.paddingTop = shifts % 2 === 0 ? "0px" : "30px";
+        }, 40);
+        setTimeout(() => {
+          clearInterval(timer);
+          document.body.style.paddingTop = "0px";
+        }, 1200);
+      }
+      if (replayMode === "overlay") {
+        const cover = document.createElement("div");
+        cover.style.cssText =
+          "position:fixed;inset:0;z-index:10;background:rgba(255,255,255,0.6)";
+        cover.addEventListener("click", () => {
+          sessionStorage.setItem("overlayClicks", "1");
+        });
+        document.body.append(cover);
+        setTimeout(() => {
+          cover.remove();
+        }, 1200);
+      }
+      if (replayMode === "menu-navigates")
+        document.getElementById("toggle").addEventListener("click", () => {
+          location.href = "/recording-next.html";
+        });
+      // Replay tests: any untrusted user-input event is noted for this tab (survives navigation).
+      for (const type of ["click", "keydown", "input", "change", "mousedown"])
+        document.addEventListener(
+          type,
+          (event) => {
+            const key = event.isTrusted ? "trusted" : "untrusted";
+            sessionStorage.setItem(
+              key,
+              String(Number(sessionStorage.getItem(key) ?? "0") + 1),
+            );
+          },
+          true,
+        );
       // Optional: the layout keeps moving for 1.5 s after a click (screenshot omission test).
       if (new URLSearchParams(location.search).has("shift")) {
         document.addEventListener("click", () => {

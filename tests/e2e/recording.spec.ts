@@ -1,182 +1,20 @@
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import {
-  test as base,
-  expect,
-  type BrowserContext,
-  type Page,
-} from "@playwright/test";
-import path from "node:path";
+  fixtureUrl,
+  origin,
+  splitEchoRect,
+  test,
+  type PanelState,
+  reconnectHarness,
+  stopWorker,
+  type Recorder,
+} from "./harness.js";
 
 /**
  * M1 recording: the extension records trusted interactions performed by Playwright (CDP input,
  * isTrusted: true) on deterministic fixtures. Commands go through the same "panel" port as the side
  * panel. Fake values only.
  */
-
-const extensionPath = path.resolve("dist/extension");
-const origin = "http://127.0.0.1:4178";
-const fixtureUrl = `${origin}/recording.html`;
-
-interface PanelStep {
-  id: string;
-  action: {
-    type: string;
-    reason?: string;
-    label?: string | null;
-    inputId?: string;
-    checked?: boolean;
-    option?: { label: string };
-    url?: string;
-    target?: {
-      name: string;
-      role: string;
-      context: {
-        section: string | null;
-        landmark: { name: string } | null;
-        container: string | null;
-      };
-      evidence: { sameRoleName: number; sameRoleNameContext: number };
-    };
-  };
-  effects?: {
-    navigation?: { kind: string; displayUrl: string; inputDependent: boolean };
-    targetRemoved?: true;
-    stateChanges?: { property: string; after: string | null }[];
-  };
-  screenshot: { status: string; reason?: string };
-  page: { displayUrl: string };
-}
-
-interface PanelState {
-  phase: string;
-  end?: string | null;
-  page?: string;
-  steps?: PanelStep[];
-  inputs?: { id: string; name: string; label: string }[];
-}
-
-interface Notice {
-  code: string;
-  recordingId?: string;
-}
-
-interface PanelHarness {
-  states: PanelState[];
-  notices: Notice[];
-  port: chrome.runtime.Port;
-}
-
-export interface Recorder {
-  extensionId: string;
-  panel: Page;
-  open(url?: string): Promise<{ tabId: number; page: Page }>;
-  command(command: object): Promise<void>;
-  state(): Promise<PanelState>;
-  waitFor(predicate: (state: PanelState) => boolean): Promise<PanelState>;
-  notices(): Promise<Notice[]>;
-  start(tabId: number): Promise<void>;
-  stop(): Promise<PanelState>;
-  sessionStorage(): Promise<string>;
-}
-
-export const test = base.extend<{
-  context: BrowserContext;
-  recorder: Recorder;
-}>({
-  context: async ({ playwright }, use) => {
-    const context = await playwright.chromium.launchPersistentContext("", {
-      channel: "chromium",
-      headless: process.env.HEADED !== "1",
-      args: [
-        `--disable-extensions-except=${extensionPath}`,
-        `--load-extension=${extensionPath}`,
-      ],
-    });
-    await use(context);
-    await context.close();
-  },
-  recorder: async ({ context }, use) => {
-    const worker =
-      context.serviceWorkers()[0] ??
-      (await context.waitForEvent("serviceworker"));
-    const extensionId = new URL(worker.url()).host;
-    const panel = await context.newPage();
-    await panel.goto(`chrome-extension://${extensionId}/spike.html`);
-    await panel.evaluate(() => {
-      const harness = {
-        states: [] as unknown[],
-        notices: [] as unknown[],
-        port: chrome.runtime.connect({ name: "panel" }),
-      };
-      harness.port.onMessage.addListener(
-        (message: { type: string; state?: unknown }) => {
-          if (message.type === "state") harness.states.push(message.state);
-          else harness.notices.push(message);
-        },
-      );
-      (window as unknown as { harness: typeof harness }).harness = harness;
-    });
-    const state = (): Promise<PanelState> =>
-      panel.evaluate(() => {
-        const { states } = (window as unknown as { harness: PanelHarness })
-          .harness;
-        return states.at(-1) ?? { phase: "unknown" };
-      });
-    const recorder: Recorder = {
-      extensionId,
-      panel,
-      open: async (url = fixtureUrl) => {
-        const [page, tabId] = await Promise.all([
-          context.waitForEvent("page"),
-          panel.evaluate(
-            async (u) => (await chrome.tabs.create({ url: u })).id,
-            url,
-          ),
-        ]);
-        await page.waitForLoadState("load");
-        if (tabId === undefined) throw new Error("tab id missing");
-        return { tabId, page };
-      },
-      command: (command) =>
-        panel.evaluate((c) => {
-          (
-            window as unknown as { harness: PanelHarness }
-          ).harness.port.postMessage(c);
-        }, command),
-      state,
-      waitFor: async (predicate) => {
-        let latest: PanelState = { phase: "unknown" };
-        await expect
-          .poll(async () => {
-            latest = await state();
-            return predicate(latest);
-          })
-          .toBe(true);
-        return latest;
-      },
-      notices: () =>
-        panel.evaluate(
-          () =>
-            (window as unknown as { harness: PanelHarness }).harness.notices,
-        ),
-      start: async (tabId) => {
-        await recorder.command({ type: "start", tabId });
-        await recorder.waitFor(
-          (s) => s.phase === "recording" && s.page === "attached",
-        );
-      },
-      stop: async () => {
-        await recorder.command({ type: "stop" });
-        return recorder.waitFor((s) => s.phase === "review");
-      },
-      sessionStorage: () =>
-        panel.evaluate(async () =>
-          JSON.stringify(await chrome.storage.session.get(null)),
-        ),
-    };
-    await recorder.waitFor((s) => s.phase === "idle");
-    await use(recorder);
-  },
-});
 
 const types = (state: PanelState): string[] =>
   (state.steps ?? []).map((step) =>
@@ -240,7 +78,10 @@ test("records fills, select, checkbox, radio and a navigating submit; no typed v
   });
   expect(submit?.effects?.navigation).toEqual({
     kind: "document",
-    displayUrl: `${origin}/recording-next.html?custname=&email=&comments=&size=&bacon=&delivery=`,
+    // Exact typed values become references to their inputs; other query values stay blank.
+    displayUrl: `${origin}/recording-next.html?custname={{${state.steps?.[0]?.action.inputId ?? "missing"}}}&email={{${state.steps?.[1]?.action.inputId ?? "missing"}}}&comments=&size=&bacon=&delivery=`,
+    // What replay verifies: fixed values kept, typed ones as references, ordered by name.
+    verifyUrl: `${origin}/recording-next.html?bacon=on&comments=&custname={{${state.steps?.[0]?.action.inputId ?? "missing"}}}&delivery=courier&email={{${state.steps?.[1]?.action.inputId ?? "missing"}}}&size=Medium`,
     inputDependent: true, // the query held typed values
   });
   expect(state.inputs?.map((input) => [input.label, input.name])).toEqual([
@@ -304,7 +145,7 @@ test("Enter in a search field: fill + press with navigation; the implicit submit
   await page.waitForTimeout(300);
   expect(types(await recorder.state())).toEqual(["fill", "press"]);
   expect(state.steps?.[1]?.effects?.navigation?.displayUrl).toBe(
-    `${origin}/recording-next.html?q=`,
+    `${origin}/recording-next.html?q={{${state.steps?.[0]?.action.inputId ?? "missing"}}}`,
   );
 });
 
@@ -369,6 +210,7 @@ test("rerendered and dynamic targets: one step each, with cheap effect evidence"
   expect(state.steps?.[3]?.effects?.navigation).toEqual({
     kind: "same_document",
     displayUrl: `${fixtureUrl}#/inbox`,
+    verifyUrl: `${fixtureUrl}#/inbox`,
     inputDependent: false,
   });
   expect(state.steps?.[4]?.action.target).toMatchObject({
@@ -563,6 +405,8 @@ test("discard removes the draft and its screenshots; delete removes a saved reco
   expect(JSON.parse(await dumpDatabase(panel))).toEqual({
     recordings: [],
     screenshots: [],
+    runs: [],
+    runScreenshots: [],
   });
 
   await page.bringToFront();
@@ -579,6 +423,8 @@ test("discard removes the draft and its screenshots; delete removes a saved reco
   expect(JSON.parse(await dumpDatabase(panel))).toEqual({
     recordings: [],
     screenshots: [],
+    runs: [],
+    runScreenshots: [],
   });
 });
 
@@ -928,49 +774,20 @@ test("screenshots cover page text that echoes a value typed in the same document
     const r = range.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   });
-  const report = await inspectScreenshot(recorder.panel, assetId, [echo]);
+  // The same value rendered across three adjacent elements is covered too.
+  const split = await splitEchoRect(page, "Zebediah");
+  const report = await inspectScreenshot(recorder.panel, assetId, [
+    echo,
+    split,
+  ]);
   expect(report.covered[0]).toBeGreaterThan(0.95);
+  expect(report.covered[1]).toBeGreaterThan(0.95);
   expect(
     JSON.stringify(state) + (await recorder.sessionStorage()),
   ).not.toContain("Zebediah");
 });
 
 // ---- Typed-value privacy across documents, metadata and URLs ----
-
-/** Re-opens the harness port after the worker restarted. */
-async function reconnectHarness(recorder: Recorder): Promise<void> {
-  await recorder.panel.evaluate(() => {
-    const harness = (
-      window as unknown as {
-        harness: {
-          states: unknown[];
-          notices: unknown[];
-          port: chrome.runtime.Port;
-        };
-      }
-    ).harness;
-    harness.port = chrome.runtime.connect({ name: "panel" });
-    harness.port.onMessage.addListener(
-      (message: { type: string; state?: unknown }) => {
-        if (message.type === "state") harness.states.push(message.state);
-        else harness.notices.push(message);
-      },
-    );
-  });
-}
-
-async function stopWorker(context: BrowserContext, recorder: Recorder) {
-  const cdp = await context.newCDPSession(recorder.panel);
-  const stopped = new Promise<void>((resolve) => {
-    cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
-      if (versions.some((version) => version.runningStatus === "stopped"))
-        resolve();
-    });
-  });
-  await cdp.send("ServiceWorker.enable");
-  await cdp.send("ServiceWorker.stopAllWorkers");
-  await stopped;
-}
 
 /** Text rect of `needle` inside the element `selector`, in viewport coordinates. */
 function textRect(page: Page, selector: string, needle: string): Promise<Rect> {
@@ -1035,9 +852,12 @@ test("a value typed before a navigation stays out of the next page's screenshot,
   const [, press, create] = state.steps ?? [];
   expect(press?.effects?.navigation).toEqual({
     kind: "document",
-    displayUrl: `${origin}/recording-next.html?q=`,
+    displayUrl: `${origin}/recording-next.html?q={{${inputId}}}`,
+    // What replay verifies: the typed value only as a reference here too.
+    verifyUrl: `${origin}/recording-next.html?q={{${inputId}}}`,
     inputDependent: true,
   });
+  expect(inputId).toMatch(/^in_/);
   expect(create?.action.target?.name).toBe(`Create {{${inputId}}}`);
   if (create?.screenshot.status !== "captured")
     throw new Error(

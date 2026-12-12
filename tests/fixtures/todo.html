@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tasks fixture</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+        max-width: 560px;
+      }
+      .todo-list {
+        list-style: none;
+        padding: 0;
+      }
+      .todo-list li {
+        border-bottom: 1px solid #ddd;
+        padding: 6px 0;
+      }
+      .todo-list li.completed label {
+        text-decoration: line-through;
+      }
+      .filters {
+        display: flex;
+        gap: 12px;
+        list-style: none;
+        padding: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      A small task list with the structure of common to-do apps: the list is rendered only once it
+      has items, every change redraws it (new elements), the checkboxes have no label of their own
+      (only the row text tells them apart) and the filters are hash routes.
+      localStorage "todoMode" changes what Enter does, for replay verification tests:
+        "clear-only": the field is cleared but no task is added;
+        "elsewhere": the field is cleared and the text is shown outside the list;
+        "change-only": a status message changes, nothing is added or cleared.
+    -->
+    <header>
+      <h1>Tasks</h1>
+      <input class="new-todo" placeholder="What needs to be done?" />
+    </header>
+    <section class="main" id="main"></section>
+    <footer class="footer">
+      <span class="todo-count" id="count"></span>
+      <ul class="filters">
+        <li><a href="#/">All</a></li>
+        <li><a href="#/active">Active</a></li>
+        <li><a href="#/completed">Completed</a></li>
+      </ul>
+    </footer>
+    <p id="status"></p>
+    <script>
+      const todos = [];
+      const field = document.querySelector(".new-todo");
+      const main = document.getElementById("main");
+      const mode = localStorage.getItem("todoMode") ?? "normal";
+
+      function render() {
+        const route = location.hash.replace(/^#\/?/, "");
+        main.replaceChildren();
+        const visible = todos.filter((todo) =>
+          route === "active"
+            ? !todo.done
+            : route === "completed"
+              ? todo.done
+              : true,
+        );
+        if (todos.length > 0) {
+          const list = document.createElement("ul");
+          list.className = "todo-list";
+          for (const todo of visible) {
+            const item = document.createElement("li");
+            if (todo.done) item.className = "completed";
+            const view = document.createElement("div");
+            view.className = "view";
+            const toggle = document.createElement("input");
+            toggle.type = "checkbox";
+            toggle.className = "toggle";
+            toggle.checked = todo.done;
+            toggle.addEventListener("change", () => {
+              todo.done = toggle.checked;
+              render();
+            });
+            const label = document.createElement("label");
+            label.textContent = todo.title;
+            view.append(toggle, label);
+            item.append(view);
+            list.append(item);
+          }
+          main.append(list);
+        }
+        const left = todos.filter((todo) => !todo.done).length;
+        document.getElementById("count").textContent =
+          `${String(left)} item${left === 1 ? "" : "s"} left`;
+      }
+
+      field.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        const title = field.value.trim();
+        if (title === "") return;
+        if (mode === "change-only") {
+          document.getElementById("status").textContent = "Saving…";
+          return;
+        }
+        field.value = "";
+        if (mode === "clear-only") return;
+        if (mode === "elsewhere") {
+          document.getElementById("status").textContent = title;
+          return;
+        }
+        todos.push({ title, done: false });
+        render();
+      });
+      window.addEventListener("hashchange", render);
+      render();
+    </script>
+  </body>
+</html>

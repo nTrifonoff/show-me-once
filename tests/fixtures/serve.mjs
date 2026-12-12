@@ -11,6 +11,7 @@ const fixtures = new Map([
   ["/cdp-spike.html", "cdp-spike.html"],
   ["/recording.html", "recording.html"],
   ["/recording-next.html", "recording-next.html"],
+  ["/todo.html", "todo.html"],
 ]);
 
 createServer((request, response) => {
