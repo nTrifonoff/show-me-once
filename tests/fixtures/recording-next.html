@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Recording fixture — next</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Next page</h1>
+      <p id="missing" style="font-size: 20px"></p>
+      <button type="button" id="create" hidden></button>
+      <label>Notes <input name="notes" /></label>
+      <button type="button" id="done">Done</button>
+      <a href="/recording.html">Back to start</a>
+    </main>
+    <script>
+      // Echo what was searched for, like a search results page; /article/<value> like a wiki.
+      const params = new URLSearchParams(location.search);
+      const echoed = location.pathname.startsWith("/article/")
+        ? decodeURIComponent(location.pathname.slice(9)).replaceAll("_", " ")
+        : (params.get("q") ?? params.get("pass"));
+      if (echoed !== null && echoed !== "") {
+        document.getElementById("missing").textContent =
+          "The page “" + echoed + "” does not exist.";
+        const create = document.getElementById("create");
+        create.textContent = "Create " + echoed;
+        create.hidden = false;
+      }
+      document.getElementById("done").addEventListener("click", () => {
+        document.getElementById("done").textContent = "Done ✓";
+      });
+    </script>
+  </body>
+</html>

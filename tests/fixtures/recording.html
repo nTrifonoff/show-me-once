@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Recording fixture</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+        max-width: 760px;
+      }
+      section,
+      form {
+        border: 1px solid #ccc;
+        padding: 8px;
+        margin: 8px 0;
+      }
+      label {
+        display: block;
+        margin: 4px 0;
+      }
+      /* Distinctive colours so screenshot redaction can be checked by sampling pixels. */
+      #pw,
+      #otp,
+      #card,
+      #private-note {
+        background: rgb(255, 0, 255);
+      }
+      #token-text {
+        background: rgb(0, 255, 0);
+        font-size: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Recording fixture</h1>
+      <form id="order" action="/recording-next.html" method="get">
+        <fieldset>
+          <legend>Customer</legend>
+          <label>Customer name <input name="custname" id="custname" /></label>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" />
+          <label>Comments <textarea name="comments"></textarea></label>
+        </fieldset>
+        <label
+          >Size
+          <select name="size">
+            <option>Small</option>
+            <option>Medium</option>
+            <option>Large</option>
+          </select>
+        </label>
+        <label><input type="checkbox" name="bacon" /> Bacon</label>
+        <fieldset>
+          <legend>Delivery</legend>
+          <label
+            ><input type="radio" name="delivery" value="pickup" /> Pickup</label
+          >
+          <label
+            ><input type="radio" name="delivery" value="courier" />
+            Courier</label
+          >
+        </fieldset>
+        <button type="submit">Place order</button>
+      </form>
+
+      <section aria-labelledby="ship-h">
+        <h2 id="ship-h">Shipping</h2>
+        <label>Name <input name="ship_name" /></label>
+        <button type="button" class="del">Delete</button>
+      </section>
+      <section aria-labelledby="bill-h">
+        <h2 id="bill-h">Billing</h2>
+        <label>Name <input name="bill_name" /></label>
+        <button type="button" class="del">Delete</button>
+      </section>
+
+      <section>
+        <h2>Search</h2>
+        <form id="search" action="/recording-next.html" method="get">
+          <label>Query <input name="q" /></label>
+          <button type="submit">Go</button>
+        </form>
+        <!-- The next page redirects to /article/<value>: a typed value in the URL path. -->
+        <form id="wiki" action="/recording-next.html" method="get">
+          <label>Article <input name="article" /></label>
+          <button type="submit">Open</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>Sign in</h2>
+        <!-- GET login: the next page repeats the password in its URL, text and a button name. -->
+        <form id="login" action="/recording-next.html" method="get">
+          <label>User <input name="user" /></label>
+          <label
+            >Secret <input type="password" id="login-pw" name="pass"
+          /></label>
+          <button type="submit">Sign in</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>Todos</h2>
+        <!-- Typed text becomes page text and container context of a checkbox (TodoMVC-like). -->
+        <label>New todo <input id="todo" /></label>
+        <ul id="todos"></ul>
+        <button type="button" id="open-window">Open window</button>
+      </section>
+
+      <section>
+        <h2>Dynamic</h2>
+        <div id="swap-host">
+          <button id="swap" type="button"><span>Swap me</span></button>
+        </div>
+        <button id="toggle" type="button" aria-expanded="false">Menu</button>
+        <label>Greeting <input id="greet" /></label>
+        <p id="echo" style="font-size: 20px"></p>
+        <a id="spa" href="#/inbox">Inbox</a>
+        <a id="next" href="/recording-next.html">Next page</a>
+        <a id="popup" href="/recording-next.html" target="_blank"
+          >Open in new tab</a
+        >
+        <div id="card-div" style="cursor: pointer">Clickable card</div>
+        <p id="log"></p>
+      </section>
+
+      <section>
+        <h2>Account</h2>
+        <label>Password <input type="password" id="pw" name="pw" /></label>
+        <label
+          >One-time code
+          <input id="otp" name="otp" autocomplete="one-time-code"
+        /></label>
+        <label>Card number <input id="card" name="cardnumber" /></label>
+        <div data-private>
+          <label>Private note <input id="private-note" /></label>
+        </div>
+        <p id="token-text">API key: sk_live_FAKEfake1234567890abcd</p>
+      </section>
+
+      <section>
+        <h2>Unsupported</h2>
+        <label>Date <input id="date" type="date" /></label>
+        <label>Volume <input id="volume" type="range" /></label>
+        <button type="button" id="volume-apply">Apply 50</button>
+        <iframe
+          title="Embedded"
+          srcdoc="<input aria-label='Inner'>"
+          height="40"
+        ></iframe>
+      </section>
+    </main>
+    <script>
+      // Framework-like rerender: the clicked button is replaced by an identical new element.
+      document.getElementById("swap-host").addEventListener("click", () => {
+        const host = document.getElementById("swap-host");
+        host.innerHTML =
+          '<button id="swap" type="button"><span>Swap me</span></button>';
+        document.getElementById("log").textContent = "swapped";
+      });
+      document.getElementById("todo").addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        const field = event.target;
+        const item = document.createElement("li");
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.setAttribute("aria-label", "Toggle todo");
+        const text = document.createElement("span");
+        text.textContent = field.value;
+        item.append(toggle, " ", text);
+        document.getElementById("todos").append(item);
+        field.value = "";
+      });
+      document.getElementById("volume").addEventListener("input", (event) => {
+        document.getElementById("volume-apply").textContent =
+          "Apply " + event.target.value;
+      });
+      document.getElementById("open-window").addEventListener("click", () => {
+        window.open("/recording-next.html");
+      });
+      // The typed value is echoed into page text (screenshot echo redaction test).
+      document.getElementById("greet").addEventListener("input", (event) => {
+        document.getElementById("echo").textContent =
+          "Hello, " + event.target.value + "!";
+      });
+      const toggle = document.getElementById("toggle");
+      toggle.addEventListener("click", () => {
+        toggle.setAttribute(
+          "aria-expanded",
+          toggle.getAttribute("aria-expanded") === "true" ? "false" : "true",
+        );
+      });
+      document.getElementById("card-div").addEventListener("click", () => {
+        document.getElementById("log").textContent = "card";
+      });
+      // Optional: the layout keeps moving for 1.5 s after a click (screenshot omission test).
+      if (new URLSearchParams(location.search).has("shift")) {
+        document.addEventListener("click", () => {
+          const timer = setInterval(() => {
+            document.body.style.paddingTop =
+              document.body.style.paddingTop === "40px" ? "0px" : "40px";
+          }, 10);
+          setTimeout(() => {
+            clearInterval(timer);
+          }, 1500);
+        });
+      }
+    </script>
+  </body>
+</html>
