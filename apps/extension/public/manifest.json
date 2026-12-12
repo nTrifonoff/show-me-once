@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Show Me Once",
+  "version": "0.1.0",
+  "description": "Record a browser task once and run it again with new inputs. Local only.",
+  "minimum_chrome_version": "125",
+  "permissions": [
+    "debugger",
+    "storage",
+    "alarms",
+    "scripting",
+    "sidePanel",
+    "webNavigation"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_title": "Open Show Me Once" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "background": { "service_worker": "background.js", "type": "module" }
+}

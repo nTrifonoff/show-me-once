@@ -34,6 +34,7 @@ import {
   runPrepared,
   type ForegroundDeps,
 } from "./foreground.js";
+import { createRecorder, type GateMeta } from "./recording/session.js";
 import { createRunGate } from "./run-gate.js";
 import {
   parseRequest,
@@ -44,8 +45,11 @@ import { fillNameSteps, findScenario } from "./spike/scenarios.js";
 
 const platform = navigator.userAgent.includes("Mac") ? "mac" : "other";
 
-/** The single execution gate for the spike page and the agent bridge. */
-const gate = createRunGate<{ tabId: number; source: "page" | "agent" }>();
+/** The single execution gate for the spike page, the agent bridge and recording. */
+const gate = createRunGate<GateMeta>();
+
+/** Recording holds the gate while active, so runs and recordings exclude each other. */
+const recorder = createRecorder(gate);
 
 // Agent runs wait longer for a target than spike scenarios; below the server's 60 s request timeout.
 const agentRunOptions: RunOptions = {
@@ -134,6 +138,8 @@ async function executeAgentRun(
   text: string,
   signal: AbortSignal,
 ): Promise<ExecutionOutcome> {
+  // After a service-worker restart, a recording in progress must hold the gate first.
+  await recorder.ready;
   const tabId = await authorization.current();
   if (tabId === undefined) {
     recordAuthorization("agent_run_rejected_no_target_tab", undefined);
@@ -370,15 +376,13 @@ void chrome.alarms.get(reconnectAlarm).then((alarm) => {
 });
 bridge.connect();
 
-// --- Spike page ---
+// --- Side panel and spike page ---
 
-// Explicit tab selection: the tab whose toolbar action was clicked is the only tab the spike page may drive.
-chrome.action.onClicked.addListener((tab) => {
-  if (tab.id === undefined) return;
-  void chrome.tabs.create({
-    url: chrome.runtime.getURL(`spike.html?tabId=${String(tab.id)}`),
-  });
-});
+// The toolbar button opens the side panel. The spike page is opened from the panel's developer link
+// with the tab id of the panel window's active tab (explicit tab selection, as before).
+void chrome.sidePanel
+  .setPanelBehavior({ openPanelOnActionClick: true })
+  .catch(() => undefined);
 
 chrome.runtime.onMessage.addListener(
   (
@@ -412,6 +416,7 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
         ...scenario.options,
         platform,
       };
+      await recorder.ready;
       const generation = authorization.navigationGeneration(request.tabId);
       const visibilityBefore = await visibility(request.tabId);
       const startedAt = new Date();
@@ -431,7 +436,10 @@ async function handle(request: SpikeRequest): Promise<SpikeResponse> {
       return { kind: "run_result", result };
     }
     case "cancel": {
-      return { kind: "cancel_ack", hadActiveRun: gate.abort() };
+      // Cancel stops runs only; a recording is stopped from the side panel.
+      const hadActiveRun =
+        gate.active()?.source !== "recording" && gate.abort();
+      return { kind: "cancel_ack", hadActiveRun };
     }
     case "status":
       return {
