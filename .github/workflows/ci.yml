@@ -43,6 +43,8 @@ jobs:
 
       # The steps of `pnpm test:e2e`, each once.
       - run: pnpm build
+      # Only the viewer's files and approved samples may be published (Vercel serves dist/viewer).
+      - run: pnpm check:viewer
       - run: pnpm build:spike
       - run: pnpm package
       - run: pnpm exec playwright install chromium

@@ -28,8 +28,8 @@ export const requiredFiles: readonly string[] = [
   "mcp-server/THIRD_PARTY_NOTICES.txt",
 ];
 
-/** Text that only development builds, tests or a leaked credential would put into a file. */
-const forbiddenText: readonly { pattern: RegExp; reason: string }[] = [
+/** Text that only development builds, tests or a leaked credential would put into a file (also used by viewer-site.ts). */
+export const forbiddenText: readonly { pattern: RegExp; reason: string }[] = [
   { pattern: /sourceMappingURL/, reason: "source map reference" },
   {
     pattern: /spike\.html|registerSpikePage|findScenario/,

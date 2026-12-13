@@ -9,11 +9,13 @@
   },
   "scripts": {
     "build": "vite build --config vite.extension.config.ts && vite build --config vite.content.config.ts && vite build --config vite.replay.config.ts && vite build --config vite.mcp.config.ts && vite build --config vite.viewer.config.ts",
+    "build:viewer": "vite build --config vite.viewer.config.ts",
+    "check:viewer": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/check-viewer-site.ts",
     "build:spike": "vite build --config vite.extension.config.ts --mode spike && vite build --config vite.content.config.ts --mode spike && vite build --config vite.replay.config.ts --mode spike",
     "package": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/package.ts",
     "typecheck": "tsc -p apps/extension && tsc -p apps/mcp-server && tsc -p apps/viewer && tsc -p packages/shared && tsc -p tsconfig.json",
     "lint": "eslint .",
-    "format:check": "prettier --check apps packages scripts tests .github playwright.config.ts eslint.config.js vite.extension.config.ts vite.content.config.ts vite.replay.config.ts vite.mcp.config.ts vite.viewer.config.ts docs/INSTALL.md",
+    "format:check": "prettier --check apps packages scripts tests .github playwright.config.ts eslint.config.js vite.extension.config.ts vite.content.config.ts vite.replay.config.ts vite.mcp.config.ts vite.viewer.config.ts vercel.json docs/INSTALL.md",
     "test": "vitest run apps packages scripts tests/integration",
     "test:e2e": "pnpm build && pnpm build:spike && pnpm package && playwright test",
     "fixture:serve": "node tests/fixtures/serve.mjs"
