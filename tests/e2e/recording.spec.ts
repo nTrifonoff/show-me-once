@@ -554,7 +554,7 @@ function inspectScreenshot(
   );
 }
 
-test("screenshots are redacted before storage: sensitive fields, masked areas, secret text", async ({
+test("screenshots are redacted before storage: sensitive fields, masked areas, secret, IP and credential text", async ({
   recorder,
 }) => {
   const { tabId, page } = await recorder.open();
@@ -595,15 +595,20 @@ test("screenshots are redacted before storage: sensitive fields, masked areas, s
       if (element === null) throw new Error(id);
       return rect(element.getBoundingClientRect());
     };
-    const token = document.getElementById("token-text")?.firstChild;
-    if (token?.textContent == null) throw new Error("token");
-    const range = document.createRange();
-    const start = token.textContent.indexOf("sk_live");
-    range.setStart(token, start);
-    range.setEnd(token, token.textContent.length);
+    /** The text of element `id` from `from` to its end. */
+    const textRect = (id: string, from: string) => {
+      const text = document.getElementById(id)?.firstChild;
+      if (text?.textContent == null) throw new Error(id);
+      const range = document.createRange();
+      range.setStart(text, text.textContent.indexOf(from));
+      range.setEnd(text, text.textContent.length);
+      return rect(range.getBoundingClientRect());
+    };
     return {
       fields: ["pw", "otp", "card", "private-note"].map(byId),
-      token: rect(range.getBoundingClientRect()),
+      token: textRect("token-text", "sk_live"),
+      ip: textRect("ip-text", "203."),
+      credential: textRect("auth-text", "Bearer"),
       card: byId("card-div"),
     };
   });
@@ -611,12 +616,14 @@ test("screenshots are redacted before storage: sensitive fields, masked areas, s
   const report = await inspectScreenshot(recorder.panel, shot.assetId, [
     ...probes.fields,
     probes.token,
+    probes.ip,
+    probes.credential,
   ]);
   expect(report.type).toBe("image/webp");
   expect(report.width).toBe(shot.viewport.width);
   expect(report.magenta).toBe(0);
   for (const share of report.covered) expect(share).toBeGreaterThan(0.95);
-  expect(shot.redactions).toBeGreaterThanOrEqual(6);
+  expect(shot.redactions).toBeGreaterThanOrEqual(8);
   expect(shot.highlight.x).toBeCloseTo(probes.card.x, 0);
   expect(shot.highlight.y).toBeCloseTo(probes.card.y, 0);
   expect(shot.highlight.width).toBeCloseTo(probes.card.width, 0);

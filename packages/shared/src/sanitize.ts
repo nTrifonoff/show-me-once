@@ -74,15 +74,88 @@ export function findSecretSpans(text: string): Span[] {
     if (looksLikeToken(match[0]))
       spans.push([match.index, match.index + match[0].length]);
   }
-  spans.sort((a, b) => a[0] - b[0]);
+  return mergeSpans(spans);
+}
+
+function mergeSpans(spans: readonly Span[]): Span[] {
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];
-  for (const span of spans) {
+  for (const span of sorted) {
     const last = merged.at(-1);
     if (last !== undefined && span[0] <= last[1])
       last[1] = Math.max(last[1], span[1]);
     else merged.push([span[0], span[1]]);
   }
   return merged;
+}
+
+// ---- Screenshot text ----
+
+const octet = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+const ipv4 = new RegExp(
+  `(?<![\\d.])(?:${octet}\\.){3}${octet}(?!\\.?\\d)`,
+  "g",
+);
+/** Candidates only: `isIpv6` decides. */
+const ipv6Candidate =
+  /(?<![\w:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:])/g;
+
+function isIpv6(candidate: string): boolean {
+  const halves = candidate.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((half) => (half === "" ? [] : half.split(":")));
+  if (!groups.every((group) => /^[0-9A-Fa-f]{1,4}$/.test(group))) return false;
+  // Without "::" all eight groups; with it, fewer, and a digit (not a word like "add::bed").
+  return halves.length === 1
+    ? groups.length === 8
+    : groups.length >= 1 && groups.length <= 7 && /\d/.test(candidate);
+}
+
+/** An authorization scheme followed by a credential (a digit or base64 symbol in it). */
+const schemeCredential =
+  /(?<![A-Za-z])(?:Bearer|Basic|Digest|Negotiate|Token)[ \t]+([A-Za-z0-9._~+/-]{8,}=*)/gi;
+/**
+ * A credential-bearing header or field name with its value, in header, JSON or query form:
+ * `Authorization: …`, `"cookie": "…"`, `access_token=…`. The value runs to its closing quote or
+ * to the end of the line.
+ */
+const credentialField =
+  /(["']?)(?<![A-Za-z])(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|api[-_ ]?key|x-auth-token|auth[-_]token|access[-_]token|refresh[-_]token|id[-_]token|client[-_]secret|password|passwd)\1[ \t]*[:=][ \t]*(?:"((?:[^"\\\r\n]|\\.)*)"|'([^'\r\n]*)'|([^\r\n]*))/gi;
+
+/**
+ * Character ranges of visible page text that a screenshot covers: everything `findSecretSpans`
+ * finds, plus IP addresses and credential-bearing text (authorization headers, cookies, API keys,
+ * tokens, passwords) in a single text run. Screenshots only: stored text and URLs are screened by
+ * `findSecretSpans`, where an address such as `http://127.0.0.1/` is legitimate. Pattern-based and
+ * per text run: a name and value in separate elements (a table's cells) are matched only when the
+ * value itself is recognizable.
+ */
+export function findScreenshotTextSpans(text: string): Span[] {
+  const spans: Span[] = [...findSecretSpans(text)];
+  for (const match of text.matchAll(ipv4))
+    spans.push([match.index, match.index + match[0].length]);
+  for (const match of text.matchAll(ipv6Candidate))
+    if (isIpv6(match[0]))
+      spans.push([match.index, match.index + match[0].length]);
+  for (const match of text.matchAll(schemeCredential)) {
+    const credential = match[1] ?? "";
+    if (/[\d+/=_]/.test(credential)) {
+      const end = match.index + match[0].length;
+      spans.push([end - credential.length, end]);
+    }
+  }
+  for (const match of text.matchAll(credentialField)) {
+    const quoted = match[2] ?? match[3];
+    const value = (quoted ?? match[4] ?? "").trimEnd();
+    if (value.trim() === "") continue;
+    // A quoted value ends one character before the match (its closing quote).
+    const end =
+      match.index +
+      match[0].length -
+      (quoted === undefined ? match[0].length - match[0].trimEnd().length : 1);
+    spans.push([end - value.length, end]);
+  }
+  return mergeSpans(spans);
 }
 
 export function containsSecret(text: string): boolean {

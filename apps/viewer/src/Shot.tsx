@@ -44,7 +44,7 @@ export function Shot({
               src={url}
               width={screenshot.image.width}
               height={screenshot.image.height}
-              alt={`${caption}. Sensitive areas and entered text are covered.`}
+              alt={`${caption}. Fields, entered text and recognized sensitive text are covered.`}
               onLoad={(event) => {
                 const image = event.currentTarget;
                 setState(
@@ -78,7 +78,8 @@ export function Shot({
         {box === undefined
           ? "No element highlight: the element's position is not available for this screenshot."
           : "The step's element is outlined."}{" "}
-        Sensitive areas and entered text are covered.
+        Fields, entered text and recognized secrets, credentials and IP
+        addresses are covered; other sensitive content can remain visible.
       </figcaption>
     </figure>
   );

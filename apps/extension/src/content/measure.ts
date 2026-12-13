@@ -1,6 +1,6 @@
 import {
   findRenderedValueSpans,
-  findSecretSpans,
+  findScreenshotTextSpans,
   valueForms,
   type Rect,
 } from "@show-me-once/shared";
@@ -11,7 +11,8 @@ import { isSensitiveField } from "../page/semantics.js";
  * Regions of the visible viewport that a screenshot must cover with opaque boxes. Conservative:
  * every editable field (whatever it contains), every sensitive or page-masked element, every
  * surface whose pixels cannot be inspected (frames, canvas, video, plugins, images), visible
- * text that matches secret patterns, and visible text containing a value typed during the
+ * text that matches secret, IP address or credential patterns (`findScreenshotTextSpans`, within one
+ * text node), and visible text containing a value typed during the
  * recording or run (`echoes`: typed values or their forms; short ones only as whole tokens). Echoes
  * are matched in the text of all text nodes of a root joined in document order, so a value rendered
  * across adjacent elements (`<b>Ze</b><i>bediah</i>`) is found; whitespace between its words may
@@ -26,6 +27,8 @@ const maxTextLength = 2_000_000;
 const maxElements = 50_000;
 const maxRegions = 2000;
 const timeBudgetMs = 60;
+/** Text nodes shorter than this cannot hold a recognizable pattern (the shortest: "1.1.1.1"). */
+const minPatternText = 7;
 /** Images smaller than this (icons) are not masked. */
 const minImageSide = 32;
 
@@ -183,8 +186,9 @@ function scanText(
     if (textNodesSeen > maxTextNodes) throw new ScanIncomplete();
     if (textNodesSeen % 500 === 0) checkBudget();
     const text = node.textContent ?? "";
-    if (text.length >= 13)
-      for (const [start, end] of findSecretSpans(text)) cover(node, start, end);
+    if (text.length >= minPatternText)
+      for (const [start, end] of findScreenshotTextSpans(text))
+        cover(node, start, end);
     if (echoes.length === 0 || text === "") continue;
     textLengthSeen += text.length;
     if (textLengthSeen > maxTextLength) throw new ScanIncomplete();

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   containsSecret,
+  findScreenshotTextSpans,
+  findSecretSpans,
   isSensitiveParameterName,
   sanitizeUrl,
   screenText,
@@ -48,6 +50,74 @@ describe("secret screening", () => {
     );
     expect(truncated).toBe("xxxxx …");
     expect(containsSecret(truncated)).toBe(false);
+  });
+});
+
+describe("screenshot text", () => {
+  const covered = (text: string): string[] =>
+    findScreenshotTextSpans(text).map(([start, end]) => text.slice(start, end));
+
+  it("covers IPv4 and IPv6 addresses", () => {
+    expect(covered('{\n  "origin": "203.0.113.42"\n}')).toEqual([
+      "203.0.113.42",
+    ]);
+    expect(covered("Your IP: 198.51.100.7, port 443")).toEqual([
+      "198.51.100.7",
+    ]);
+    expect(covered("from 10.0.0.1:8080 and 255.255.255.255.")).toEqual([
+      "10.0.0.1",
+      "255.255.255.255",
+    ]);
+    expect(covered("addr 2001:db8:85a3::8a2e:370:7334 ok")).toEqual([
+      "2001:db8:85a3::8a2e:370:7334",
+    ]);
+    expect(
+      covered("fe80::1%eth0 and 2001:0db8:0000:0000:0000:ff00:0042:8329"),
+    ).toEqual(["fe80::1", "2001:0db8:0000:0000:0000:ff00:0042:8329"]);
+  });
+
+  it("leaves text that only resembles an address", () => {
+    for (const text of [
+      "Version 1.2.3 released",
+      "Order 1.2.3.4.5 shipped",
+      "256.1.1.1 is not an address",
+      "Meet at 12:30:45 today",
+      "std::vector and add::bed",
+      "Total: 12.50 EUR",
+    ])
+      expect(covered(text)).toEqual([]);
+  });
+
+  it("covers credentials in authorization headers, cookies and key fields", () => {
+    expect(covered("Authorization: Bearer abc123def456")).toEqual([
+      "Bearer abc123def456",
+    ]);
+    expect(
+      covered(
+        '{\n  "Authorization": "Basic dXNlcjpwYXNz",\n  "Host": "httpbin.org"\n}',
+      ),
+    ).toEqual(["Basic dXNlcjpwYXNz"]);
+    expect(covered('"Cookie": "session=abc; theme=dark"')).toEqual([
+      "session=abc; theme=dark",
+    ]);
+    expect(covered("x-api-key: 0123456789")).toEqual(["0123456789"]);
+    expect(covered("?access_token=opaque&page=2")).toEqual(["opaque&page=2"]);
+    expect(covered("password = hunter2   ")).toEqual(["hunter2"]);
+    expect(covered("API key: plainwords")).toEqual(["plainwords"]);
+    expect(covered("Header was Token 9f8e7d6c5b")).toEqual(["9f8e7d6c5b"]);
+  });
+
+  it("keeps the field name visible and ignores names without a value", () => {
+    expect(covered("Password:")).toEqual([]);
+    expect(covered("Change your password: ")).toEqual([]);
+    expect(covered("Basic information about cookies")).toEqual([]);
+    expect(covered("passwords are case-sensitive")).toEqual([]);
+  });
+
+  it("includes every secret pattern", () => {
+    const text = "key sk_live_abcdefghij1234 at 192.0.2.1";
+    expect(covered(text)).toEqual(["sk_live_abcdefghij1234", "192.0.2.1"]);
+    expect(findSecretSpans(text)).toHaveLength(1);
   });
 });
 

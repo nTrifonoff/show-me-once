@@ -287,8 +287,8 @@ export function RunDetail({
                       load={getRunScreenshotBlob}
                       alt={
                         result.status === "stopped"
-                          ? "Page when the run stopped (sensitive areas and entered values covered)"
-                          : "Page after this step ran (sensitive areas and entered values covered)"
+                          ? "Page when the run stopped (fields, entered values and recognized sensitive text covered)"
+                          : "Page after this step ran (fields, entered values and recognized sensitive text covered)"
                       }
                     />
                   )}

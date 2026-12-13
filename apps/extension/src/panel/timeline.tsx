@@ -53,7 +53,7 @@ export function StepIcon({ step }: { step: Step }): ReactNode {
 export function Screenshot({
   screenshot,
   load = getScreenshotBlob,
-  alt = "Page when this step was recorded (sensitive areas covered)",
+  alt = "Page when this step was recorded (fields, entered values and recognized sensitive text covered)",
 }: {
   screenshot: ScreenshotRecord;
   load?: (assetId: string) => Promise<Blob | undefined>;
