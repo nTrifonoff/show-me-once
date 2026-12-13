@@ -59,7 +59,7 @@ async function pairingToken(): Promise<string> {
 }
 
 const setupCommand = (token: string): string =>
-  `claude mcp add show-me-once -e SHOW_ME_ONCE_EXTENSION_ID=${chrome.runtime.id} -e SHOW_ME_ONCE_TOKEN=${token} -- node "$PWD/dist/mcp-server/index.js"`;
+  `claude mcp add show-me-once -e SHOW_ME_ONCE_EXTENSION_ID=${chrome.runtime.id} -e SHOW_ME_ONCE_TOKEN=${token} -- node "$PWD/mcp-server/index.mjs"`;
 
 type Tone = "ok" | "warn" | "bad" | "idle";
 
@@ -235,9 +235,9 @@ export function AgentAccess(): ReactNode {
       {command !== undefined && (
         <div className="stack-sm setup">
           <p className="small">
-            After <code>pnpm build</code>, run once from the repository root
-            (PowerShell or Git Bash), then start a new Claude Code session
-            there:
+            Run once in PowerShell or Git Bash from the Show Me Once folder (the
+            one that contains <code>mcp-server</code>; in a source checkout,{" "}
+            <code>dist</code>), then start Claude Code in that folder:
           </p>
           <pre className="command">{command}</pre>
           <div className="actions">
@@ -252,7 +252,7 @@ export function AgentAccess(): ReactNode {
             </button>
           </div>
           <p className="muted small">
-            In cmd.exe, end with <code>"%CD%\dist\mcp-server\index.js"</code>{" "}
+            In cmd.exe, end with <code>"%CD%\mcp-server\index.mjs"</code>{" "}
             instead. The command contains a secret token: it stays in your shell
             history and Claude&apos;s configuration (~/.claude.json). Do not
             share it.

@@ -27,7 +27,7 @@ const paired = extensionIdPattern.test(extensionId) && tokenPattern.test(token);
 // the protocol handlers below rather than registered one by one. McpServer is used for its
 // underlying Server (the bare Server class is deprecated for direct use).
 const server = new McpServer(
-  { name: "show-me-once", version: "0.1.0" },
+  { name: "show-me-once", version: __APP_VERSION__ },
   { capabilities: { tools: { listChanged: true } } },
 );
 

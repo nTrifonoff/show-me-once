@@ -18,7 +18,7 @@ import { toolNameFor } from "../../packages/shared/src/bridge.js";
 import { test as base, type Recorder } from "./harness.js";
 import { recordOrder, recordTodo, save, setReplayMode } from "./recordings.js";
 
-const serverPath = path.resolve("dist/mcp-server/index.js");
+const serverPath = path.resolve("dist/mcp-server/index.mjs");
 
 interface Server {
   client: Client;
