@@ -1041,6 +1041,10 @@ test("side panel: run with inputs, see each step, stop a run, reopen and delete 
     "Completed · 6 of 6 steps passed",
   );
   await expect(panel.getByText("destination confirmed")).toBeVisible();
+  // Verification is worded for the control: the radio button is an option, not a checkbox.
+  await expect(panel.getByText("Verified: option chosen")).toBeVisible();
+  await expect(panel.getByText("Verified: checkbox checked")).toBeVisible();
+  await expect(panel.getByText(/checkbox state confirmed/)).toHaveCount(0);
 
   // A stopped run: Stop while the run waits for its first target.
   await setReplayMode(context, "no-form");

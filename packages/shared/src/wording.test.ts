@@ -5,6 +5,8 @@ import {
   describeStep,
   displayName,
   shortUrl,
+  verificationPhrase,
+  verificationText,
   withInputLabels,
 } from "./wording.js";
 
@@ -173,6 +175,46 @@ describe("describeStep", () => {
     expect(withInputLabels("/wiki/{{in_00000001}}", [name])).toBe(
       "/wiki/‹Customer name›",
     );
+  });
+});
+
+describe("verificationPhrase", () => {
+  const check = (
+    control: "checkbox" | "radio",
+    checked: boolean,
+  ): Step["action"] => ({
+    type: "check",
+    target: target("Medium", control),
+    control,
+    checked,
+  });
+
+  it("names a radio button's confirmed state as a chosen option, not a checkbox", () => {
+    expect(verificationPhrase("checked", check("radio", true))).toBe(
+      "option chosen",
+    );
+  });
+
+  it("names a checkbox's confirmed state after the recorded direction", () => {
+    expect(verificationPhrase("checked", check("checkbox", true))).toBe(
+      "checkbox checked",
+    );
+    expect(verificationPhrase("checked", check("checkbox", false))).toBe(
+      "checkbox unchecked",
+    );
+  });
+
+  it("keeps the generic wording for other kinds and actions", () => {
+    expect(verificationPhrase("value", base.action)).toBe(
+      "field holds the value",
+    );
+    expect(
+      verificationPhrase("checked", {
+        type: "click",
+        target: target("Go", "button"),
+      }),
+    ).toBe("selection state confirmed");
+    expect(verificationText.checked).not.toContain("checkbox");
   });
 });
 

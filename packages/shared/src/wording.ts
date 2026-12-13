@@ -279,7 +279,7 @@ export const dispatchText: Record<DispatchState, string> = {
 
 export const verificationText: Record<VerificationKind, string> = {
   value: "field holds the value",
-  checked: "checkbox state confirmed",
+  checked: "selection state confirmed",
   selected: "option selected",
   navigation: "destination confirmed",
   state: "state change confirmed",
@@ -288,6 +288,21 @@ export const verificationText: Record<VerificationKind, string> = {
   field_cleared: "field cleared",
   already_in_state: "already in the recorded state",
 };
+
+/**
+ * What one verification confirmed, worded for the step's action where the recording says more: a
+ * radio button's or checkbox's confirmed state is named as such. Otherwise the generic wording.
+ */
+export function verificationPhrase(
+  kind: VerificationKind,
+  action: Step["action"],
+): string {
+  if (kind === "checked" && action.type === "check") {
+    if (action.control === "radio") return "option chosen";
+    return action.checked ? "checkbox checked" : "checkbox unchecked";
+  }
+  return verificationText[kind];
+}
 
 const componentText: Record<NonNullable<StopDetail["component"]>, string> = {
   unverifiable: "the destination depends on text that cannot be checked",

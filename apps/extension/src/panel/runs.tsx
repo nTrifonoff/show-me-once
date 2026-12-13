@@ -33,7 +33,7 @@ import {
   stopDetailText,
   stopPositionText,
   stopReasonText,
-  verificationText,
+  verificationPhrase,
 } from "./run-text.js";
 import { describeStep, displayName, formatDate, shortUrl } from "./text.js";
 import { InputRef, Screenshot, StepIcon } from "./timeline.js";
@@ -297,7 +297,9 @@ export function RunDetail({
                   <p className="step-note ok">
                     Verified:{" "}
                     {result.verification
-                      .map((entry) => verificationText[entry.kind])
+                      .map((entry) =>
+                        verificationPhrase(entry.kind, step.action),
+                      )
                       .join(" · ")}
                   </p>
                 )}

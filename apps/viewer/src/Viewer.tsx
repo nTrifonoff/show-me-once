@@ -8,7 +8,7 @@ import {
   stopPositionText,
   stopsAfterLastStep,
   stopReasonText,
-  verificationText,
+  verificationPhrase,
   withInputLabels,
   type Recording,
   type Run,
@@ -550,7 +550,12 @@ function StepDetail({
         onFull={onFull}
       />
       {result !== undefined && run !== undefined && (
-        <RunEvidence result={result} run={run} index={row.index} />
+        <RunEvidence
+          result={result}
+          run={run}
+          index={row.index}
+          action={action}
+        />
       )}
       <h3 className="detail-subtitle">Recorded step</h3>
       <dl className="facts">
@@ -653,10 +658,12 @@ function RunEvidence({
   result,
   run,
   index,
+  action,
 }: {
   result: RunStep;
   run: Run;
   index: number;
+  action: Step["action"];
 }): ReactNode {
   const stop = run.stop?.stepIndex === index ? run.stop : null;
   const resolution =
@@ -672,7 +679,7 @@ function RunEvidence({
             {result.verification.map((entry, i) => (
               <li key={i}>
                 <CircleCheck size={14} aria-hidden className="ok" /> Verified:{" "}
-                {verificationText[entry.kind]}
+                {verificationPhrase(entry.kind, action)}
               </li>
             ))}
           </ul>

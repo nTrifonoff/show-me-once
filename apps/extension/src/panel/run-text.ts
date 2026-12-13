@@ -14,7 +14,7 @@ export {
   stopDetailText,
   stopPositionText,
   stopReasonText,
-  verificationText,
+  verificationPhrase,
 } from "@show-me-once/shared";
 
 export const rejectionText: Record<RunRejection, string> = {
