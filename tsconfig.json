@@ -13,7 +13,13 @@
     "verbatimModuleSyntax": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["playwright.config.ts", "vite.*.config.ts", "tests/**/*.ts"]
+  "include": [
+    "playwright.config.ts",
+    "vite.*.config.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts"
+  ]
 }

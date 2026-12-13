@@ -7,11 +7,10 @@ import {
 import path from "node:path";
 
 /**
- * Shared harness for extension tests: a persistent context with the built extension, and a
- * "panel" port opened from an extension page, as the side panel does. Fake values only.
+ * Shared harness for extension tests: a persistent context with the production extension build
+ * (dist/extension, or the extracted distribution: `extensionPath`), and a "panel" port opened from
+ * the extension's side panel page, as the side panel itself does. Fake values only.
  */
-
-const extensionPath = path.resolve("dist/extension");
 export const origin = "http://127.0.0.1:4178";
 export const fixtureUrl = `${origin}/recording.html`;
 
@@ -80,10 +79,12 @@ export interface Recorder {
 }
 
 export const test = base.extend<{
+  extensionPath: string;
   context: BrowserContext;
   recorder: Recorder;
 }>({
-  context: async ({ playwright }, use) => {
+  extensionPath: [path.resolve("dist/extension"), { option: true }],
+  context: async ({ playwright, extensionPath }, use) => {
     const context = await playwright.chromium.launchPersistentContext("", {
       channel: "chromium",
       headless: process.env.HEADED !== "1",
@@ -101,7 +102,7 @@ export const test = base.extend<{
       (await context.waitForEvent("serviceworker"));
     const extensionId = new URL(worker.url()).host;
     const panel = await context.newPage();
-    await panel.goto(`chrome-extension://${extensionId}/spike.html`);
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.evaluate(() => {
       const harness = {
         states: [] as unknown[],

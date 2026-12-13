@@ -8,40 +8,16 @@ import {
   type OpenSocket,
 } from "./bridge/client.js";
 import { bridgeUrl, isToken } from "./bridge/protocol.js";
-import {
-  defaultRunOptions,
-  runSteps,
-  type RunOptions,
-  type RunResult,
-  type Step,
-} from "./cdp/run.js";
-import {
-  appendDiagnostic,
-  describeRun,
-  summarizeRun,
-  type Diagnostic,
-  type VisibilitySnapshot,
-} from "./diagnostics.js";
-import {
-  createPendingForeground,
-  prepareForeground,
-  runPrepared,
-  type ForegroundDeps,
-} from "./foreground.js";
+import { createPendingForeground, type ForegroundDeps } from "./foreground.js";
 import { createRecorder, type GateMeta } from "./recording/session.js";
 import { createRunGate } from "./run-gate.js";
 import { createRunner } from "./replay/service.js";
-import {
-  parseRequest,
-  type SpikeRequest,
-  type SpikeResponse,
-} from "./spike/messages.js";
-import { findScenario } from "./spike/scenarios.js";
+import type { SpikeDeps } from "./spike/worker.js";
 import { listRecordings } from "./storage/db.js";
 
 const platform = navigator.userAgent.includes("Mac") ? "mac" : "other";
 
-/** The single execution gate for recording, replay (panel and agent) and the spike page. */
+/** The single execution gate for recording and replay (panel and agent; the spike build's page too). */
 const gate = createRunGate<GateMeta>();
 
 /** Recording holds the gate while active, so runs and recordings exclude each other. */
@@ -101,10 +77,10 @@ async function lastFocusedWindow(): Promise<number | undefined> {
   }
 }
 
-// --- Foreground execution (spike page; replays use the same contract in the runner) ---
+// --- Foreground execution (replays; the spike build's page uses the same contract) ---
 
 const foregroundTimeoutMs = 2000;
-/** Timed-out activation and focus requests of any operation (spike page, agent, replay). */
+/** Timed-out activation and focus requests of any operation (replay, agent; the spike build's page). */
 const pendingForeground = createPendingForeground();
 
 const foregroundDeps: ForegroundDeps = {
@@ -138,91 +114,6 @@ const runner = createRunner({
   foregroundTimeoutMs,
   pendingForeground,
 });
-
-/**
- * Spike page (developer use): brings the exact target tab to the foreground (active tab, focused
- * window), verifies it, then runs an M0 scenario.
- */
-function runInForeground(
-  tabId: number,
-  steps: readonly Step[],
-  signal: AbortSignal,
-  options: RunOptions,
-): Promise<RunResult> {
-  return runPrepared(
-    () =>
-      prepareForeground(tabId, signal, foregroundDeps, {
-        timeoutMs: foregroundTimeoutMs,
-        pending: pendingForeground,
-      }),
-    () => runSteps(tabId, steps, signal, options),
-  );
-}
-
-// --- Local diagnostics (sanitized; never sent to the agent or the MCP server) ---
-
-const diagnosticsKey = "diagnostics";
-let diagnosticWrites: Promise<void> = Promise.resolve();
-let previousRunEndedAt: number | undefined;
-
-/** Best-effort, serialized, never awaited by execution. */
-function recordDiagnostic(diagnostic: () => Promise<Diagnostic>): void {
-  diagnosticWrites = diagnosticWrites
-    .then(async () => {
-      const entry = await diagnostic();
-      const stored = await chrome.storage.session.get(diagnosticsKey);
-      await chrome.storage.session.set({
-        [diagnosticsKey]: appendDiagnostic(stored[diagnosticsKey], entry),
-      });
-    })
-    .catch(() => {
-      console.warn("[show-me-once diag] could not record a diagnostic");
-    });
-}
-
-function recordRun(
-  result: RunResult,
-  source: "page",
-  tabId: number,
-  startedAt: Date,
-  visibilityBefore: VisibilitySnapshot | undefined,
-): void {
-  const sincePreviousRunMs =
-    previousRunEndedAt === undefined
-      ? undefined
-      : startedAt.getTime() - previousRunEndedAt;
-  previousRunEndedAt = Date.now();
-  recordDiagnostic(async () => {
-    const visibilityAfter = await visibility(tabId);
-    const diagnostic = summarizeRun(result, {
-      source,
-      tabId,
-      at: startedAt,
-      ...(sincePreviousRunMs === undefined ? {} : { sincePreviousRunMs }),
-      ...(visibilityBefore === undefined ? {} : { visibilityBefore }),
-      ...(visibilityAfter === undefined ? {} : { visibilityAfter }),
-    });
-    console.info(`[show-me-once diag] ${describeRun(diagnostic)}`);
-    return diagnostic;
-  });
-}
-
-/** Browser-level state only (no page data, no debugger); undefined when the tab or window is gone. */
-async function visibility(
-  tabId: number,
-): Promise<VisibilitySnapshot | undefined> {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    const browserWindow = await chrome.windows.get(tab.windowId);
-    return {
-      tabActive: tab.active,
-      windowFocused: browserWindow.focused,
-      windowState: browserWindow.state ?? "unknown",
-    };
-  } catch {
-    return undefined;
-  }
-}
 
 // --- Bridge connection to the local MCP server ---
 
@@ -301,83 +192,26 @@ void chrome.alarms.get(reconnectAlarm).then((alarm) => {
 });
 bridge.connect();
 
-// --- Side panel and spike page ---
+// --- Side panel ---
 
-// The toolbar button opens the side panel. The spike page (spike.html?tabId=…) remains a developer
-// page for the M0 CDP scenarios and the browser tests.
+// The toolbar button opens the side panel.
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch(() => undefined);
 
-chrome.runtime.onMessage.addListener(
-  (
-    message: unknown,
-    sender,
-    sendResponse: (response: SpikeResponse) => void,
-  ) => {
-    if (
-      sender.id !== chrome.runtime.id ||
-      sender.url?.startsWith(chrome.runtime.getURL("")) !== true
-    )
-      return false;
-    const request = parseRequest(message);
-    if (request === undefined) {
-      sendResponse({ kind: "rejected", reason: "invalid_request" });
-      return false;
-    }
-    void handle(request).then(sendResponse);
-    return true;
+/**
+ * What the M0 spike page's handlers share with this worker (the gate above all). Only the spike
+ * build's worker entry (spike/background.ts, used by its browser tests) attaches them; the
+ * production build contains no spike code.
+ */
+export const spikeServices: SpikeDeps = {
+  gate,
+  ready: async () => {
+    await recorder.ready;
+    await runner.ready;
   },
-);
-
-async function handle(request: SpikeRequest): Promise<SpikeResponse> {
-  switch (request.type) {
-    case "run": {
-      const scenario = findScenario(request.scenarioId);
-      if (scenario === undefined)
-        return { kind: "rejected", reason: "unknown_scenario" };
-      const options: RunOptions = {
-        ...defaultRunOptions,
-        ...scenario.options,
-        platform,
-      };
-      await recorder.ready;
-      await runner.ready;
-      const visibilityBefore = await visibility(request.tabId);
-      const startedAt = new Date();
-      const result = await gate.run(
-        { tabId: request.tabId, source: "page" },
-        (runSignal) =>
-          runInForeground(request.tabId, scenario.steps, runSignal, options),
-      );
-      if (result === undefined) return { kind: "rejected", reason: "busy" };
-      recordRun(result, "page", request.tabId, startedAt, visibilityBefore);
-      return { kind: "run_result", result };
-    }
-    case "cancel": {
-      // Cancel stops spike runs only; recordings and replays are stopped from the side panel.
-      const hadActiveRun = gate.active()?.source === "page" && gate.abort();
-      return { kind: "cancel_ack", hadActiveRun };
-    }
-    case "status":
-      return {
-        kind: "status",
-        running: gate.active() !== undefined,
-        extensionAttached: await isExtensionAttached(request.tabId),
-      };
-  }
-}
-
-/** Diagnostic for cleanup checks: a command succeeds only while this extension holds a session on the tab. */
-async function isExtensionAttached(tabId: number): Promise<boolean> {
-  try {
-    await chrome.debugger.sendCommand({ tabId }, "Runtime.evaluate", {
-      expression: "0",
-    });
-    return true;
-  } catch (error) {
-    if (error instanceof Error && /not attached/i.test(error.message))
-      return false;
-    throw error;
-  }
-}
+  platform,
+  foreground: foregroundDeps,
+  foregroundTimeoutMs,
+  pendingForeground,
+};

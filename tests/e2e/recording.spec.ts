@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import {
   fixtureUrl,
@@ -9,6 +10,7 @@ import {
   stopWorker,
   type Recorder,
 } from "./harness.js";
+import { save } from "./recordings.js";
 
 /**
  * M1 recording: the extension records trusted interactions performed by Playwright (CDP input,
@@ -242,26 +244,44 @@ test("unsupported interactions are kept as markers", async ({ recorder }) => {
 test("recording and runs exclude each other; closing the tab ends in review", async ({
   recorder,
 }) => {
+  // A saved recording to start a panel run of (the side panel's run path).
+  const first = await recorder.open();
+  await first.page.bringToFront();
+  await recorder.start(first.tabId);
+  await first.page.locator("#toggle").click();
+  await recorder.waitFor(
+    (s) => s.steps?.[0]?.effects?.stateChanges !== undefined,
+  );
+  await recorder.stop();
+  const recordingId = await save(recorder, "Toggle");
+  await first.page.close();
+
   const { tabId, page } = await recorder.open();
   await page.bringToFront();
   await recorder.start(tabId);
   await page.locator("#toggle").click();
   await steps(recorder, 1);
 
-  const run: unknown = await recorder.panel.evaluate(
-    (t) =>
-      chrome.runtime.sendMessage({
-        type: "run",
-        tabId: t,
-        scenarioId: "click-increment",
-      }),
-    tabId,
+  const windowId = await recorder.panel.evaluate(
+    async () => (await chrome.windows.getCurrent()).id,
   );
-  expect(run).toEqual({ kind: "rejected", reason: "busy" });
-  const cancel: unknown = await recorder.panel.evaluate(() =>
-    chrome.runtime.sendMessage({ type: "cancel" }),
-  );
-  expect(cancel).toEqual({ kind: "cancel_ack", hadActiveRun: false });
+  await recorder.command({
+    type: "run_start",
+    recordingId,
+    values: {},
+    windowId,
+  });
+  await expect
+    .poll(() =>
+      recorder.panel.evaluate(() =>
+        (
+          window as unknown as {
+            harness: { runs: { type: string; reason?: string }[] };
+          }
+        ).harness.runs.map((m) => `${m.type}:${m.reason ?? ""}`),
+      ),
+    )
+    .toEqual(["run_rejected:busy"]);
   expect((await recorder.state()).phase).toBe("recording");
 
   await recorder.command({ type: "start", tabId });
@@ -275,11 +295,42 @@ test("recording and runs exclude each other; closing the tab ends in review", as
   expect(types(state)).toEqual(["click"]);
 });
 
+test.describe("spike build", () => {
+  // The M0 spike page's run and cancel messages exist only in the spike build (pnpm build:spike).
+  test.use({ extensionPath: path.resolve("dist/extension-spike") });
+
+  test("a spike-page run is refused while recording; its cancel leaves the recording alone", async ({
+    recorder,
+  }) => {
+    const { tabId, page } = await recorder.open();
+    await page.bringToFront();
+    await recorder.start(tabId);
+    await page.locator("#toggle").click();
+    await steps(recorder, 1);
+
+    const run: unknown = await recorder.panel.evaluate(
+      (t) =>
+        chrome.runtime.sendMessage({
+          type: "run",
+          tabId: t,
+          scenarioId: "click-increment",
+        }),
+      tabId,
+    );
+    expect(run).toEqual({ kind: "rejected", reason: "busy" });
+    const cancel: unknown = await recorder.panel.evaluate(() =>
+      chrome.runtime.sendMessage({ type: "cancel" }),
+    );
+    expect(cancel).toEqual({ kind: "cancel_ack", hadActiveRun: false });
+    expect((await recorder.state()).phase).toBe("recording");
+  });
+});
+
 test("a page the recorder cannot run in is refused at start", async ({
   recorder,
 }) => {
   const { tabId } = await recorder.open(
-    `chrome-extension://${recorder.extensionId}/spike.html`,
+    `chrome-extension://${recorder.extensionId}/sidepanel.html`,
   );
   await recorder.command({ type: "start", tabId });
   await expect

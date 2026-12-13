@@ -10,7 +10,8 @@ import type { RunResult } from "../../apps/extension/src/cdp/run.js";
 import type { SpikeResponse } from "../../apps/extension/src/spike/messages.js";
 import { unicodeSamples } from "../../apps/extension/src/spike/scenarios.js";
 
-const extensionPath = path.resolve("dist/extension");
+// The spike build (pnpm build:spike): the production worker plus the M0 spike page and handlers.
+const extensionPath = path.resolve("dist/extension-spike");
 const fixtureUrl = "http://127.0.0.1:4178/cdp-spike.html";
 
 interface FixtureEvent {
