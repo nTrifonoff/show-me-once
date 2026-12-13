@@ -188,6 +188,9 @@ ZIP). No recording, run, export or bridge format, replay behaviour, permission o
 
 ### Distribution
 
+> Layout and figures as of M5.2 (version 0.1.0, 16 files). The M5.2 follow-up added the screenshot preview page and
+> the version is now 1.0.0: the accepted package is `show-me-once-1.0.0.zip` with 20 files (see "M5.4").
+
 ```
 show-me-once-0.1.0.zip
 └─ show-me-once-0.1.0/
@@ -407,6 +410,11 @@ ADR-006): Vercel Hobby, the GitHub repository stays private, no GitHub Pro, no V
 recording, export, run, bridge or replay contract changed. **Implemented and validated locally; not deployed.** No
 Vercel project exists yet.
 
+> **Superseded (2026-12-13):** the viewer was deployed to Vercel Hobby at https://show-me-once-delta.vercel.app from
+> commit a7c9fac, and the five samples were generated and committed in 06c8d60 (not yet deployed). See "M5.3
+> deployment acceptance evidence" and "M5.4" at the end of this file. The statements in this section that describe the
+> state before deployment are kept as written.
+
 ### CI test-harness corrections (first CI run 49112089190)
 
 The first CI run failed 4 of 104 browser tests; none was a product defect. No production code changed.
@@ -520,6 +528,9 @@ record. Automated checks do not replace looking at each screenshot: every screen
 hand before the file is committed. Downloading a real sample in a browser and opening it in the viewer is M5.4
 acceptance.
 
+> **Superseded (2026-12-13):** the five files now exist in `apps/viewer/samples/` (commit 06c8d60) and passed the
+> checks and the manual screenshot inspection described in "M5.4". They are not yet on the deployed site.
+
 ### Deployment matches a validated commit
 
 Vercel's GitHub integration deploys every push to `main` and, as documented, does not wait for GitHub Actions. Nothing
@@ -541,7 +552,7 @@ test-harness fixes is recorded there separately.
 
 ### Limitations
 
-- Not deployed: Vercel's build environment (Node selection, Corepack with pnpm 12.29.0, the headers, the production
+- (Superseded: deployed and verified on 2026-12-13, see "M5.3 deployment acceptance evidence".) Not deployed: Vercel's build environment (Node selection, Corepack with pnpm 12.29.0, the headers, the production
   protection behaviour, the 404s) is unverified until the first deployment.
 - Hobby terms: Vercel's terms limit the Hobby plan to "personal or non-commercial use" and allow removal of Hobby
   deployments without notice. Whether a hiring-assignment demo is within them is the owner's decision. The viewer is
@@ -550,3 +561,189 @@ test-harness fixes is recorded there separately.
 - Vercel runs preview deployments for other branches and pull requests unless disabled; none is configured.
 - Sample screenshots: masking is pattern-based (SECURITY.md); manual inspection is the control.
 - Deployment verification against the final commit is a manual check by design.
+
+## M5.3 deployment acceptance evidence (2026-12-13)
+
+Owner-confirmed (not re-checked in this record): GitHub Actions run 49118471073 succeeded (12m 35s); the Vercel
+production deployment was Ready for branch `main`, commit a7c9fac, Node v22.24.0, pnpm 12.29.0,
+`ENABLE_EXPERIMENTAL_COREPACK=1` detected, frozen-lockfile install and supply-chain policies passed, `vite.viewer.config.ts`
+build into `dist/viewer` (HTML 0.77 kB, CSS 10.10 kB, JS 368.07 kB) with only the `lucide-react` "use client"
+`MODULE_LEVEL_DIRECTIVE` warnings (not suppressed, dependencies untouched). Hobby plan, Standard Deployment Protection,
+Node 22.x from `package.json`, Web Analytics not enabled, no custom domain, no paid features. The production URL opens in
+Chrome incognito without authentication.
+
+Checked with the GitHub CLI, curl and a fresh Chromium context against the production URL (nothing in the repository
+changed):
+
+- **CI run 49118471073:** completed, success, head a7c9fac4a7dd. Every step succeeded: frozen install, `format:check`,
+  `typecheck`, `lint`, `test` (36 files, 368 tests), `build`, `check:viewer` ("4 files, no problems"), `build:spike`,
+  `package`, Playwright install, the Playwright suite and the upload. Browser suite: **103 passed, 1 skipped** (the known
+  headless background-tab skip, `cdp-spike.spec.ts:809`), 0 failed, 10.5 min. One artifact, `show-me-once-distribution`
+  (590,657 bytes).
+- **Page and assets:** `/`, `/index.html`, `/favicon.svg` and the hashed script (368,074 B) and stylesheet (10,106 B)
+  return 200 with the right types. The served script is byte-identical to the one built from the final local tree.
+  HTTP redirects (308) to HTTPS.
+- **Headers** on the page, the script and the 404 page: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Content-Security-Policy: frame-ancestors 'none'`, `Permissions-Policy` (camera, microphone, geolocation, payment, usb
+  off), `Cross-Origin-Opener-Policy: same-origin`; Vercel adds `Strict-Transport-Security`. Vercel also adds
+  `Access-Control-Allow-Origin: *` to static files (not configured by this project; the files are public and hold no
+  user data). No `Set-Cookie`.
+- **Meta CSP** in the served HTML is intact (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'
+  blob:; connect-src 'none'; base-uri 'none'; form-action 'none'`); no CSP violation occurred in the browser test.
+- **Isolation:** 38 non-viewer paths (package and workspace files, `vercel.json`, docs, sources, tests, `.git`
+  files, the workflow, editor and tool settings, the distribution ZIP, extension and MCP server builds, both `.map` files,
+  `node_modules`, `/assets/`) returned 404 with Vercel's plain body.
+- **Hosted viewer in a fresh browser context** (no extension, cookies or storage): the empty state rendered with 0 sample
+  sections (no approved samples existed then). The page loaded exactly 3 requests (page, script, stylesheet). Two throwaway
+  exports built from the repository's fictional test fixtures (a recording and a stopped run with `ambiguous_target`, with a
+  drawn WebP screenshot; not published, not samples) were opened through the file picker: timeline, inputs, step detail,
+  the "Stopped" outcome with per-step statuses, the decoded screenshot, the highlight and the Enlarge view rendered
+  correctly.
+- **Network and privacy during use:** after choosing the files the only new requests were two `blob:` image loads: 0
+  requests with a body, 0 non-GET requests, 0 requests to another origin, 0 requests containing file content, 0 cookies,
+  no `localStorage`, `sessionStorage`, service workers or IndexedDB databases, no console messages and no CSP
+  violations.
+- **Tracking:** no analytics or tracking script in the page. `/_vercel/insights/*` returns 404. The page neither
+  references nor loads `/_vercel/speed-insights/script.js` (which exists on Vercel hosts). Vercel's server-side
+  infrastructure metrics exist for any deployment and are not client-side tracking.
+
+Not verified: the dashboard toggles for Speed Insights, Observability and the Toolbar (the owner confirmed Web Analytics
+only); the Vercel Hobby terms question and the experimental-Corepack risk stand (see "M5.3 Limitations").
+
+## M5.4 — Final audit, release preparation and real samples
+
+State on 2026-12-13: release preparation and samples are committed locally (four commits ahead of `origin/main`,
+nothing pushed). **No tag and no GitHub Release exist.** The final sample catalogue is not deployed. The full browser
+regression suite, remote CI and the Vercel check for the final commit, and the release itself are pending (see
+"Outstanding release gates").
+
+### Release preparation
+
+- Version 1.0.0 in the root, extension, viewer and shared `package.json` files and the manifest (42fa54d), `CHANGELOG.md`
+  (still "not yet released"), the Node wording in `INSTALL.md`. Recording v1, Run v1, Export v1, bridge protocol v2
+  and the lockfile are unchanged. `.prettierignore` keeps only `apps/viewer/samples/*.json` out of the format check
+  (33e0d65).
+- The image-budget export test had its own 15 s timeout because it took 4.1 to 5.1 s against Vitest's 5 s default
+  and timed out in 3 of 7 full runs (c7e58a6). The global timeout, assertions and coverage are unchanged.
+- Accepted distribution: `dist/package/show-me-once-1.0.0.zip`, 20 files, 592,189 bytes, SHA-256
+  `2afa3f5630749ef23c91e7abe45d16135796df7b63076bce16478f32ed68abc0` (identical when built from a clean worktree and from
+  the main tree). It was not rebuilt after 42fa54d: later commits changed tests and samples, which are not packaged.
+  `INSTALL.md` inside it is byte-identical to `docs/INSTALL.md`.
+- Decisions: the ZIP is attached to a GitHub Release `v1.0.0` created after M5.5 on the final validated commit, with its
+  SHA-256 and notes; the repository stays private; no tag or release before then. The sample for Wikipedia starts at
+  https://www.wikipedia.org/ (the established search interaction); raw exports stay outside the repository until reviewed
+  and are never edited.
+
+### Manual acceptance with the extracted 1.0.0 ZIP (owner, 2026-12-13)
+
+Environment: the extracted folder was byte-identical to the accepted package (20 files), loaded unpacked in installed
+Chrome with a fresh, signed-out profile (no sync, autofill off, no other extensions), on Windows 10, with a real Claude
+Code client. The records of this acceptance do not state the Chrome or Claude Code build; see "Versions" below.
+
+- The extension installed with an empty library and no errors. The bundled MCP server was registered from the extracted
+  folder and connected.
+- **Pizza Order** (`https://httpbin.org/forms/post`): 8 steps, 4 inputs, no markers. A run with changed input values
+  completed 8 of 8, and the real httpbin response was checked. The "Preferred delivery time" control (a time input) was
+  flagged during the recording review as an unsupported step with a warning and an explanation that a run would stop
+  there. That temporary recording was discarded. **Replay of that control was not tried by hand**; the detection was
+  verified at recording review only.
+- **TodoMVC** (`https://todomvc.com/examples/react/dist/`): 6 steps, 2 inputs. A control run with distinct values
+  completed 6 of 6 (not exported). A run with the same value for both items stopped at step 5: two matching targets,
+  nothing clicked, step 6 not run.
+- **Wikipedia Search** (from `https://www.wikipedia.org/`): 2 steps, 1 input. Claude Code (Sonnet 5.5, Medium effort)
+  listed all three tools; its deferred schema loading through ToolSearch is client behaviour. With **Allow agent runs
+  off**, the call returned `rejected` / `agent_runs_off` and nothing ran. With it on, two separate, intentional calls
+  with a fictional search term both completed 2 of 2 with no automatic retries: the first run id
+  `bd251da9-df89-448a-bad9-1e45cedb30e3` (not exported) and the second, `b79e3ea2-7198-41ec-b843-7ee5a974d5b1`, which
+  is the exported sample. Agent runs were turned off afterwards.
+
+### Sample exports
+
+Raw originals are kept unchanged outside the repository. The committed files are byte-for-byte copies (06c8d60); the
+committed blobs, the `dist/viewer` assets and the viewer's downloads hash identically.
+
+| File | Content | Bytes | SHA-256 |
+|---|---|---|---|
+| `pizza-order-recording.json` | Pizza Order recording | 89582 | `de36cb377fa9d0d75e35990dbbe62f6e9e2cb451f7e2bd5f9575087d606e8b06` |
+| `pizza-order-run.json` | Pizza Order run, completed 8 of 8 | 195662 | `8518d8731e630be5ca7eba8db9d17ee07b6a065efc7c2c18ca5199dd832cc90d` |
+| `todomvc-recording.json` | TodoMVC recording | 154709 | `980eb9b356667c6cd1f032b07f40ea21db5ca742bbda0ac6656b1c2966058b5a` |
+| `todomvc-run-stopped.json` | TodoMVC run stopped at step 5 (`ambiguous_target`) | 278869 | `2e395a68cf05a780ed7a76a4cd8e1a546e7a1a107baac511ed69ed966f99d8f9` |
+| `wikipedia-search-run.json` | Wikipedia Search run, completed 2 of 2 | 210213 | `0094dc2a677d6e0ce9e15949b707b00565ef9cc67c72680c403fe143e45c60e8` |
+
+Read-only audit of the five files:
+
+- `parseExport` and the sample checks pass for all; Export, Recording and Run schema version 1 and extension version
+  1.0.0 throughout.
+- The Pizza run (`e2f7744d…`) and the TodoMVC run (`31ebcbfc…`) embed recordings deep-equal to the published recordings,
+  with byte-identical shared screenshots.
+- TodoMVC stop: `{stepIndex 4, reason ambiguous_target, dispatch none, identity 2, matches 2}`; steps 1 to 4 passed and
+  step 6 `not_run`.
+- The Wikipedia run id in the file is `b79e3ea2-7198-41ec-b843-7ee5a974d5b1`, the id the actual Claude Code tool
+  result returned. Run v1 has no field for who started a run, so the file itself does not record that an agent did.
+- Every distinct record string was reviewed. Typed values appear only as `{{in_…}}` references. There were no hits for the
+  planned input values (also with `_` and `%20` variants), owner identity, local paths, extension URLs, tokens,
+  credentials, key patterns, IP addresses or e-mail addresses. There are no CR or LF bytes in the files.
+- All 45 embedded screenshots (31 unique) were decoded and inspected at full size and at 2 to 4 times zoom: every field and
+  value echo was masked, and the httpbin "origin" line was fully covered. One omission: TodoMVC run step 6 (not run)
+  has the reason `superseded`, which the viewer shows as "not executed".
+
+Documented boundaries:
+
+- Literal-value masking does not anonymise the surrounding page. A Wikipedia autocomplete thumbnail, suggestion suffixes
+  and article text can identify a search term whose literal text was masked.
+- Both intentional, authorised Wikipedia calls completed; nothing was retried automatically.
+- `tests/fixtures/serve.mjs` has no `.json` content type, so it returns 404 for sample assets. No test downloads samples
+  through it. This is a test-infrastructure gap, not a product issue; local acceptance used a static server with the
+  `vercel.json` headers.
+
+### Local and hosted sample checks (commit 06c8d60)
+
+- `scripts/sample-check.test.ts` 4/4; `pnpm format:check`, `pnpm typecheck`, `pnpm lint` pass; `pnpm test` 36 files, 368
+  tests; `pnpm build:viewer` and `pnpm check:viewer` (9 files, no problems); `dist/viewer/assets` holds exactly the five
+  sample files.
+- Local download and open in Playwright Chromium (static server with the `vercel.json` headers): five real link clicks,
+  downloads named as catalogued and hash-equal to the raw files. Each opened through the file input: the Pizza run showed
+  Completed 8 of 8; the TodoMVC run Stopped 4 of 6 with "Stopped at step 5: Several elements match… Nothing was clicked. 2
+  matching elements." and step 6 "Not executed"; the Wikipedia run Completed 2 of 2. Every step's screenshot loaded at its
+  recorded size, with no CSP violations and no requests besides same-origin GETs and `blob:` images.
+- **Hosted viewer** (https://show-me-once-delta.vercel.app, the deployment of a7c9fac, which has no sample links): the raw
+  `pizza-order-recording.json` opened through the file picker. One document, one script and one stylesheet request, all
+  same-origin GETs; 9 `blob:` images; no request bodies, no cross-origin or WebSocket traffic; no cookies, storage,
+  IndexedDB, caches or service workers; no CSP violations; the rendering matched the local one. The five sample
+  downloads on the hosted site have not been checked because the catalogue is not deployed.
+
+### Node.js 24 compatibility smoke test (automated only)
+
+Before the 1.0.0 version bump, with the 0.1.0 package built from 33e0d65 (ZIP SHA-256 `bbff086b…`, unchanged): the
+official `node-v24.24.0-win-x64.zip`, whose `SHASUMS256.txt` signature verified with the key listed in Node's v24.x
+README (temporary keyring) and whose archive hash matched. Playwright run by Node 24 (no PATH change):
+`distribution.spec.ts` (3 tests) and `mcp-tools.spec.ts` (9 tests) passed 12 of 12, and a process watcher confirmed
+that Node 24's `node.exe` ran the extracted ZIP's server in both distribution tests and all 11 `dist/mcp-server`
+launches. The 1.0.0 package under Node 22 passed the same 12 tests. This is automated evidence for the server only; a
+complete manual acceptance on Node 24, including Claude Code, was not performed. Node.js 22 remains the supported
+runtime.
+
+### Versions
+
+- Installed on the development machine when checked on 2026-12-13: Windows 10 Pro 10.0.19045, Chrome
+  158.0.8127.108, Claude Code 2.1.332, Node.js v22.24.0, pnpm 12.29.0. Claude Code 2.1.332 is also the build named in
+  the M5.2 setup-command tests.
+- The M5.4 manual acceptance records do not state which Chrome or Claude Code build was used, so the documentation
+  says "installed Chrome on Windows 10" and "Claude Code". Chrome 158 is the build named in the earlier M0b installed-Chrome
+  acceptance; Playwright's bundled Chromium 159 runs the automated browser suite.
+- The manifest declares `minimum_chrome_version` 125. That is a compatibility floor, not a statement that every
+  version from 125 on was tested.
+
+### Outstanding release gates
+
+1. Push the local commits; confirm a green CI run (all gates and the full browser suite, expected 103 passed and 1
+   skipped) on the final commit; confirm the CI artifact's SHA-256 against the accepted ZIP.
+2. Confirm that the Vercel production deployment is built from the same commit; download all five samples from the hosted
+   site and open them; spot-check headers and the 404 behaviour.
+3. Run the final validation on the submission candidate in a clean worktree (gates, builds, packaging, the full
+   browser suite, local download-and-open of the five samples).
+4. Owner dashboard checks for Speed Insights, Observability and the Toolbar.
+5. Create the tag `v1.0.0` and the GitHub Release with the accepted ZIP, its SHA-256 and release notes; verify the asset
+   downloads and hashes correctly. Submission must not happen before this.
+6. Date the 1.0.0 changelog entry when the release is published.
+7. The candidate's demo video and personal report are the owner's work and are supplied separately.

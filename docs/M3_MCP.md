@@ -16,9 +16,16 @@ Since M5.2 the evaluator distribution needs no source build: see [INSTALL.md](IN
    and run the command once **from `dist`** (the folder that contains `mcp-server`; in the distribution, its top
    folder) in PowerShell or Git Bash (cmd.exe: replace the last argument with `"%CD%\mcp-server\index.mjs"`):
    `claude mcp add show-me-once -e SHOW_ME_ONCE_EXTENSION_ID=<id> -e SHOW_ME_ONCE_TOKEN=<token> -- node "$PWD/mcp-server/index.mjs"`
-   (Until M5.1 the command named `$PWD/dist/mcp-server/index.js` and was run from the repository root; such a
-   registration must be removed and added again: see the README, "Source checkout: registering again after the
-   change to `index.mjs`".)
+   (Until M5.2 the command named `$PWD/dist/mcp-server/index.js` and was run from the repository root; such a
+   registration must be removed and added again: see INSTALL.md, "Replace or remove the registration". To keep the
+   old entry's token, run the new command's path from the repository root as `"$PWD/dist/mcp-server/index.mjs"`
+   (cmd.exe: `"%CD%\dist\mcp-server\index.mjs"`), or use an absolute path, quoted when it contains spaces.)
+
+   A local registration belongs to a project folder. Claude Code 2.1.332 used the git repository root as that
+   folder when the command ran in `dist`, so the server was also offered at the repository root and in its
+   subfolders (checked with a temporary Claude configuration). If your version keys it by the exact folder, start
+   Claude Code in the folder where you ran the command, or register with `--scope user` and an absolute path. Remove
+   the entry you no longer use, so only one registration starts the server.
 4. Start a new Claude Code session in the same folder. `/mcp` lists `show-me-once`; the panel shows
    **Connected · N tools** within about 30 s.
 5. Turn on **Allow agent runs** in the panel (off by default).

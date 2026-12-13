@@ -21,9 +21,15 @@ First release.
 - **Export and viewer:** a recording or run exports as one JSON file with its screenshots. The static viewer opens it
   offline and shows the timeline, the screenshots and, for a stopped run, where and why it stopped.
 - **Distribution:** `show-me-once-1.0.0.zip` with the unpacked extension, the MCP server, `INSTALL.md` and third-party
-  notices.
+  notices. It is intended to be attached to a GitHub Release `v1.0.0`; that release has not been created.
+- **Hosted viewer and samples:** the viewer is also built as a static site (Vercel). It offers five sample exports from
+  real websites as downloads: a Pizza Order recording and completed run, a TodoMVC recording and a run that stopped at an
+  ambiguous target, and a completed Wikipedia Search run started through Claude Code. The catalogue is committed; its
+  deployment is pending.
 
 Formats: Recording v1, Run v1, Export v1. Bridge protocol v2.
 
-Limits: tested on Windows 10 with Chrome; Node.js 24 in the automated server tests only; top frame only; screenshot
-masking is pattern-based. See `docs/INSTALL.md` ("What was tested") and `docs/SECURITY.md`.
+Limits: tested by hand on Windows 10 with installed Chrome (the manifest minimum is Chrome 125, not a tested range);
+Node.js 22 is the supported server runtime and Node.js 24 passed the automated server tests only; Claude Code is the
+only MCP client tried by hand, and Claude Desktop is documented but not validated; top frame only; screenshot masking
+is pattern-based. See `docs/INSTALL.md` ("What was tested") and `docs/SECURITY.md`.

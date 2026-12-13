@@ -124,7 +124,7 @@ tests serve it under `/viewer/`). The built page carries a CSP meta tag: `defaul
 style-src 'self'; img-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'`. Highlight
 positions are set through React style properties (CSSOM), which the policy allows; Zod runs in `jitless` mode so its
 eval probe does not trigger the policy. The development server (`vite --config vite.viewer.config.ts`) runs without
-the CSP. Hosting: Vercel, see [M5_RELEASE.md](M5_RELEASE.md#m53--hosted-viewer-vercel-and-samples) (not deployed as of M5.3 implementation).
+the CSP. Hosting: Vercel, see [M5_RELEASE.md](M5_RELEASE.md#m53--hosted-viewer-vercel-and-samples) (deployed on 2026-12-13; this paragraph was written before the deployment).
 
 ## Security and privacy
 
@@ -151,6 +151,7 @@ the CSP. Hosting: Vercel, see [M5_RELEASE.md](M5_RELEASE.md#m53--hosted-viewer-v
 - Dates are shown in the viewer's local time zone.
 - Screenshots taken before the correction pass (IP address and credential masking) are not covered retroactively.
 - Verified in Chromium (Playwright) and installed Chrome on Windows only; not yet checked on the deployed static host (M5.3).
+  Superseded: the hosted viewer was checked on 2026-12-13 (M5_RELEASE.md, "M5.3 deployment acceptance evidence" and "M5.4").
 
 ## Acceptance evidence
 
