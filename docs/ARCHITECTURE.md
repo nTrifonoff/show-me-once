@@ -1,15 +1,238 @@
-# Architecture — replay path validated in M0, MCP bridge in M0b, recording in M1, production replay in M2, MCP tools in M3, exports and viewer in M4, distribution in M5.2
-pnpm workspace (M1): `apps/extension` (Vite build) and `packages/shared` (Zod contracts, sanitizers); `apps/mcp-server` stays in the root package and is bundled with Vite so it shares `packages/shared` (ADR-012, ADR-021), since M5.2 together with all its runtime dependencies into one standalone file (ADR-024); `apps/viewer` (M4, static React/Vite viewer). Tests in tests/fixtures, tests/e2e and tests/integration (cross-side bridge tests).
-- Extension side panel (React, M1): recordings library, recording, review and save; runs and run history (M2); Agent access with pairing, connection status and the "Allow agent runs" switch (M3); Export of a saved recording or finished run as one file (M4, `panel/export.tsx`: reads IndexedDB, builds and validates Export v1, downloads through a Blob link). Enlarge on a saved recording's or a run's screenshot opens `preview.html?recording|run=<id>&step=<n>` in a tab (M5.2 follow-up, `src/preview/`): ids only in the address; the page reads the validated record and its stored, already sanitized image from IndexedDB and shows it fitted to the window with the same outline and evidence label; no new permission. The M0 spike page and its worker handlers exist only in the spike build (`dist/extension-spike`) used by the CDP tests, not in the production extension (ADR-024).
-- Content script (M1, see M1_RECORDING.md): registered only while recording; turns trusted events into semantic steps and measures screenshot redaction regions. Never sends typed values. Not used for replay (ADR-007); no synthetic DOM events.
-- Service worker: owns session state, executor, CDP attachment, persistence and bridge. One active session (one run gate for recording, panel runs and agent runs, held until the executor's cleanup finishes). Since M3 agent runs go through the panel's runner and open their own tab (no per-tab authorization), gated by the user's "Allow agent runs" switch. Foreground execution contract (`foreground.ts`): inside the run gate and before the debugger attaches, the exact target tab is activated and its window focused, both verified; any failure is a typed stop before input (`target_not_foreground`, `cancelled`). Focus is not restored afterwards. Persist checkpoints; mark interrupted runs on restart, never automatically resume.
-- CDP adapter (apps/extension/src/cdp, validated in M0): isolated world; resolve; scroll into view; three geometry samples must agree; hit-test immediately before input (DOM.getNodeForLocation takes document coordinates, content quads and Input use viewport coordinates); browser-level input; temporary delivery probe plus effect verification; bounded best-effort cleanup; detach in finally. Chrome debugger banner is expected.
-- Production replay (M2, see M2_REPLAY.md): `replay/service.ts` validates inputs, holds the shared gate, opens a new tab at the start page, persists the run after every event and owns cancellation; `replay/executor.ts` is the one engine for panel and agent runs (plan → same document → page precondition → strict semantic locator → before-state → act once → verify every recorded effect → checkpoint → screenshot). Page-side logic is the `replay-page.js` bundle (`vite.replay.config.ts`), evaluated into the CDP isolated world; structured arguments cross as JSON strings. `replay/recovery.ts` marks interrupted runs on worker start.
-- IndexedDB (M1: `recordings`, `screenshots`; M2: `runs` with a `recordingId` index, `runScreenshots` with a `runId` index): validated recordings, runs and sanitized screenshot assets; recording screenshots are kept while a run references the recording; runs are deleted only explicitly; no external database. Draft recording checkpoint in `chrome.storage.session`.
-- MCP Node process (validated in M0b, see M0B_BRIDGE_SPIKE.md): stdio official SDK; loopback WebSocket server on 127.0.0.1:47615 that the extension service worker connects to (reconnect with backoff plus a 30 s alarm; 20 s heartbeat keeps the worker alive). Mutual HMAC challenge-response with an extension-generated pairing token passed to the server through its environment; exact extension origin. One pending request, never resent; disconnect, timeout or cancellation report an unknown outcome. M3 (see M3_MCP.md): the extension publishes a catalog of its recordings (protocol v2, `packages/shared/src/bridge.ts`) after connecting and after every save or delete; the server offers one tool per entry, sends `tools/list_changed`, validates arguments before sending one `run` request, and the extension runs it through `replay/service.ts` and returns an allowlisted run summary (ids, counts, stop step, reason codes; no input values, page data or messages). stdout reserved for MCP; fixed diagnostics on stderr.
-- Viewer (M4, see M4_EXPORT_VIEWER.md): static React/Vite page (`dist/viewer`, relative paths for any host subpath, CSP meta tag); a local file input; the file is validated in the page by the shared `parseExport` (size, JSON, versions, strict schemas, WebP headers before decoding); timeline, selected-step detail with the screenshot and highlight, inputs, run outcomes. Only the selected screenshot is decoded from a Blob URL it creates. No extension, server, network access or login; imported text is rendered as text, never as HTML, URLs or image sources.
-- Shared package: versioned data contracts (Recording v1, Run v1, Export v1), bridge messages, typed outcomes, user-facing wording for steps and runs (shared by panel and viewer), highlight geometry and WebP/base64 checks. No browser/Node dependencies in shared schemas.
+# Architecture
 
-- Distribution (M5.2, see INSTALL.md and M5_RELEASE.md): `pnpm build` produces the production extension (`dist/extension`, side panel, screenshot preview page and worker only) and the standalone MCP server (`dist/mcp-server/index.mjs`: one ES module with the SDK, ws and zod bundled; Node built-ins only). `pnpm package` stages `show-me-once-<version>/` with `extension/`, `mcp-server/`, INSTALL.md and generated third-party notices, checks it (file allowlist, development and fixture code, source maps, tokens, local paths, versions) and writes the ZIP. The evaluator needs Chrome, Node.js 22 and an MCP client; no source checkout or package installation.
+Show Me Once records a browser task once and runs it again with new text inputs. A recording is also offered to MCP
+clients as a tool. Everything runs on the user's computer: there is no backend, telemetry or external AI service.
 
-Execution: prepare -> resolve -> validate/hit-test -> dispatch once -> verify -> persist progress -> next; terminal completed/stopped/failed/interrupted. AbortController for bounded waits; cancellation refuses new actions but cannot undo an action already dispatched. Every stop carries a typed reason and a dispatch state (none, preparatory, dispatched, in_flight_unknown). No automatic replay after uncertain side effects.
+This note answers the assignment's questions. The milestone documents (`M0` to `M5`) and
+[TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) keep the engineering history and the evidence; they are linked where a
+topic needs more detail.
+
+## Overview
+
+```
+ MCP client (Claude Code)
+        │  MCP over stdio
+        ▼
+ MCP server (Node.js, one file: mcp-server/index.mjs)
+        │  WebSocket on 127.0.0.1:47615, authenticated with the pairing token
+        ▼
+ ┌──────────────────────────────── Chrome ────────────────────────────────┐
+ │  Service worker ◄── runtime messages ──► Side panel, preview page       │
+ │   recording state, the one executor,         (React: library, record,   │
+ │   IndexedDB, bridge client                    run, history, export)     │
+ │       │                      │                                          │
+ │       │ chrome.scripting     │ chrome.debugger (CDP)                    │
+ │       ▼                      ▼                                          │
+ │  Recorded tab:          Run tab (opened by the run):                    │
+ │  content script         trusted Input.* events, page script in an       │
+ │  (recording only)       isolated world, banner "started debugging"      │
+ └─────────────────────────────────────────────────────────────────────────┘
+
+ Export file (one JSON) ──► static viewer, any browser, no extension, no network
+```
+
+## What runs where
+
+| Part | Runs in | Responsibility |
+|---|---|---|
+| Web page | The user's tab | Untrusted. It is never given the extension's data or an API. |
+| Content script (`content.js`) | The recorded tab, top frame, isolated world | Registered with `chrome.scripting` only while a recording runs. Turns trusted DOM events into semantic steps, measures the regions a screenshot must cover. Not used for replay. |
+| Page script (`replay-page.js`) | The run tab, a CDP isolated world named `show-me-once` | Evaluated by the service worker. Finds candidate elements and reads page state (identity, geometry, effects) as data. Replay needs no content script. |
+| Service worker (`background.js`) | Extension | Owns the single active operation (recording, panel run or agent run), the executor, the CDP session, IndexedDB and the bridge client. Marks interrupted runs on restart and never resumes them. |
+| Extension pages | Side panel (`sidepanel.html`), screenshot preview (`preview.html`) | The user interface: library, recording review, run form and progress, history, agent access, export. The pages hold no engine of their own. |
+| MCP server (`index.mjs`) | A Node.js process started by the MCP client | Speaks MCP on stdio and the bridge protocol to the extension. It offers one tool per saved recording and has no browser access of its own. |
+| Static viewer | Any browser, from `dist/viewer` (hosted on Vercel) | Opens a local export file, validates it and shows the timeline. No extension, backend, login or network request. |
+
+Storage is local: IndexedDB holds recordings, runs and their sanitized screenshots; `chrome.storage.local` holds the
+pairing token and the **Allow agent runs** switch; `chrome.storage.session` holds a draft checkpoint without values or
+images.
+
+## How the agent reaches the extension
+
+1. The MCP client starts `node mcp-server/index.mjs` with two environment variables, the extension id and a pairing
+   token. The side panel generates both and shows them in a setup command (**Agent access (MCP)**).
+2. The server listens on `127.0.0.1:47615`. The service worker connects out to it, so the extension needs no host
+   permission for it. A reconnect backoff and a 30 s alarm restore the connection, and a 20 s heartbeat keeps it alive.
+3. Both sides prove they know the token with a mutual HMAC-SHA256 challenge-response; the token never crosses the
+   socket. The server also checks the exact extension origin. Only an authenticated socket is served. Messages are
+   strict, bounded (64 KiB frames) and versioned (bridge protocol v2).
+4. After connecting, and after every save or delete, the extension sends a catalog of its recordings. The server turns it
+   into tools named `<name>_<recording id>` with one required string parameter per input and notifies the client that
+   the list changed.
+5. A tool call is validated by the server, then sent as one `run` request. The extension checks **Allow agent runs**
+   (off by default, checked on every call), opens its own tab and runs the recording through the same service as the
+   panel's **Run** button. It returns an allowlisted summary: run id, status, step counts, stop step, reason and dispatch
+   codes. It never returns input values, page text or screenshots.
+
+Pairing decides which server may talk to the extension; **Allow agent runs** decides whether agents may run anything.
+They are separate: a connected server runs nothing until the user turns the switch on. At most one request is pending,
+and a request is never resent after a disconnect or timeout; the server then reports an unknown outcome. Native
+Messaging was considered and not needed (ADR-001). Details: [M3_MCP.md](M3_MCP.md), [SECURITY.md](SECURITY.md).
+
+## Recordings, runs and exports
+
+All three formats are strict Zod schemas in `packages/shared`, validated on every read and write and versioned
+independently of the application and of the bridge protocol. [RECORDING_SCHEMA.md](RECORDING_SCHEMA.md) has the field
+reference.
+
+- **Recording v1:** name, start page, a list of **inputs** (definitions) and ordered **steps**. A step has an action
+  (`click`, `fill`, `select`, `check`, `press` Enter, `navigate`, or an `unsupported` marker), a target fingerprint, the
+  effects observed when it was recorded, and a sanitized screenshot with the highlighted element, or an explicit reason
+  why there is none.
+- **Run v1:** a full snapshot of the recording it ran, a status (`running`, `completed`, `stopped`, `cancelled`,
+  `interrupted`), one entry per step (`passed`, `stopped`, `not_run`, with timing, dispatch state, candidate counts and
+  the kinds of verification that held) and, for a run that did not complete, a stop: step, typed reason and dispatch
+  state. A run holds no input values and no page text. It is saved after every event, so it survives the worker.
+- **Export v1:** one JSON file around a recording or a finished run, with its screenshots embedded as base64 WebP, or
+  listed as omitted with a reason. A run export is self-contained: it still opens after its recording is deleted.
+  Everything the viewer shows comes from this file.
+
+## Inputs: how they are defined and supplied
+
+Every text field the user edits becomes an input definition: an id, a snake_case name derived from the field's label, a
+label, and `multiline` and `maxLength` hints. Exactly one `fill` step refers to each input. **The schema has no field for
+a value.** The original typed text is never stored, not even as a default (ADR-010).
+
+This is a privacy decision of this project, not something the assignment demands for ordinary text: a recording and an
+export can be shared without wondering what was typed. The cost is that a stored run shows which inputs a recording
+has and how each step went, but not what was entered on the run.
+
+Values arrive at run time: as one field per input in the run form, or as the arguments of an MCP tool call. They are
+validated (length, line breaks, control characters), held in the service worker's memory for one run, handed to the
+page script as data, and cleared when the run ends. Where the recording refers to a typed value, for example in a
+destination URL, it stores a reference `{{in_…}}`, and replay substitutes the run's value. The engine uses the real
+values to type, to find elements whose text depends on them and to verify results; what is stored stays sanitized.
+
+## Finding an element again
+
+The recorder stores a **fingerprint** for each target: tag, role, input type, a simplified accessible name with its
+source, stable attributes (id, name, test id unless it looks generated, placeholder, autocomplete, link target) and its
+context (form, landmark, nearest section heading, container label). Text that came from a typed value is stored as a
+`{{in_…}}` reference.
+
+At run time the page script lists every element with the recorded tag and keeps those that match the role, type, name,
+attributes and context, substituting the run's values into the references. **Exactly one candidate must remain.** Hidden
+and disabled elements count as candidates, so a duplicate cannot be skipped by accident. There is no ordinal, coordinate,
+first-match or best-score fallback.
+
+| Situation | Behaviour |
+|---|---|
+| The page redraws while loading, or the element is replaced | The step waits, polling every 100 ms up to 10 s. A replaced element is looked up again and counts as a redraw, never followed blindly. |
+| Two elements look the same | Identity includes context, so ordinary duplicates (the same "Delete" in different rows or sections) are told apart. When more than one match remains, the step stops with `ambiguous_target` and the candidate count. Nothing is sent. |
+| The element moves | Three geometry samples must agree before input (`target_moving` otherwise). The point to click is hit-tested to be on the target and not covered (`target_obstructed`), tested again after the pointer moves there, and the identity is confirmed once more before typing. |
+
+The TodoMVC sample shows the second row on purpose. Its run was given the same text for both items, so two checkboxes
+carried the same name and context. The run stopped at step 5 with two matching elements and nothing clicked, which is
+the intended behaviour: the target was not unique, so the engine refused to guess.
+
+## Dispatching an action and checking that it worked
+
+One engine, `replay/executor.ts`, serves every run. For each step:
+
+1. **Plan.** A step that cannot be verified is refused before any input: a marker for an unsupported control
+   (`unsupported_step`), or a click or Enter with no recorded effect to check (`effect_unverifiable`).
+2. **Resolve and prepare.** Unique target (above), scrolled into view, stable, not covered. The tab must be the active
+   tab of a focused window (`target_not_foreground`).
+3. **Read the before-state** of every recorded effect.
+4. **Dispatch once** with trusted browser input. A step that was dispatched is never retried.
+5. **Verify delivery.** A temporary listener in the isolated world records the events the action produced. A click must
+   reach the intended element as one trusted click; otherwise the step stops with `delivery_not_verified`.
+6. **Verify the effect.** The engine polls until every recorded effect holds, or the step's 10 s deadline passes
+   (`effect_not_verified`).
+7. **Save progress**, then take a screenshot. A missing or failed screenshot never changes a verified step.
+
+The three checks answer different questions, and none stands in for another:
+
+| Check | Establishes | Does not establish |
+|---|---|---|
+| Target resolution | Which element the recording means, and that it is unique and reachable now. | That the action will work. |
+| Delivery | That the browser's input reached that element as a trusted event. | That the application did anything with it. |
+| Observable effect | That the page changed as recorded: the field holds the run value; the checkbox, radio or option is in the requested state; the document navigated to the recorded destination (compared component by component, with run values substituted); an `aria-expanded`, `aria-pressed`, `aria-selected`, `aria-checked` or `open` state changed; the target was removed; or a list gained an item with the run's text. | Anything the recording has no evidence about. A step with no such evidence is refused, not assumed to work. |
+
+## Stopping safely and cancelling
+
+Every stop has a typed reason (one of 34, such as `ambiguous_target`, `target_not_found`, `effect_not_verified`,
+`unexpected_navigation`, `tab_closed`, `debugger_detached`, `cancelled`) and a **dispatch state**, which says what may
+have reached the page: `none`, `preparatory` (scroll, pointer move or focus only), `dispatched`, or
+`in_flight_unknown`. The run is saved with that state, and the viewer and MCP results report it.
+
+- **Uncertainty stops the run.** An unknown target, an unverifiable step, an unexpected navigation or an error that
+  leaves the outcome unknown ends the run. A step that was sent is not repeated, and a run is never resumed.
+- **Cancellation** (Stop button, switching **Allow agent runs** off, the MCP client cancelling, or a disconnected
+  server) aborts the run's signal. Waits end, and the CDP session refuses every further query and new input, so no
+  later action is sent.
+- **What cancellation cannot do.** It cannot undo an action already delivered. If the first half of a gesture (button
+  press, key down) was sent, its second half is still sent so Chrome is not left holding a button or key. That release
+  can itself complete the action, so such a step is reported `in_flight_unknown`, not "cancelled safely".
+- **Cleanup.** The run releases the page script's objects and detaches the debugger, each with a short bound (1 s). The
+  final state is saved, and the shared run gate is released only after that, so another recording or run cannot start
+  halfway through.
+- A closed tab, a dismissed debugger banner, or a progress save that fails stops the run (`tab_closed`,
+  `debugger_detached`, `checkpoint_failed`). If the service worker or browser stops during a run, the run is marked
+  `interrupted` at the next start.
+
+## Real clicks: what the hint means and how it is handled
+
+Pages can tell a click made by a script from a user's click. `element.click()`, `dispatchEvent()` and assigning
+`input.value` produce events with `isTrusted === false`, and some sites ignore or block them.
+
+Show Me Once never uses those. Replay sends input through the Chrome DevTools Protocol (`chrome.debugger`) at the browser's
+input layer, which is a different path from page script:
+
+- A click is a pointer move, `mousePressed` and `mouseReleased` at the element's measured centre. Chrome turns them into
+  the usual `pointerdown`, `mousedown`, `focusin`, `pointerup`, `mouseup` and `click`, all with `isTrusted === true`.
+  Checkboxes and radio buttons are clicked the same way.
+- Text is typed by focusing the field with a trusted click, selecting its contents with a trusted select-all key
+  gesture, and `Input.insertText` (or Backspace for an empty value). The field's value is never assigned.
+- Enter is a trusted key event. A native `<select>` is changed with trusted arrow-key gestures while it is closed, and the
+  chosen option is then read back.
+- The engine checks the result. The delivery check above requires the click to arrive as a trusted event on the intended
+  element.
+
+What this does not mean:
+
+- It is **not undetectable**, and it is not the same as a person at a keyboard. Chrome shows a "started debugging this
+  browser" banner for the whole run, and the debugger can be seen by anything that looks for it. Timing and the absence of
+  hardware characteristics can distinguish the input from a person's. No claim is made that a site cannot tell.
+- `Input.insertText` produces an `input` event but no `keydown` or `keyup`. A page that reacts only to key events, such as
+  some autocompletes, may not respond to typed text.
+- A run must act in the foreground: the run tab is activated and its window focused, and every new input is refused if
+  it is no longer the active tab of a focused window. The user should leave that window alone while a run is in progress.
+- The select path was verified on Windows only; macOS and Linux may differ.
+
+Trusted delivery was observed in Chromium 159 (automated tests) and in installed Chrome 158 (by hand), on Windows; see
+[M0_CDP_SPIKE.md](M0_CDP_SPIKE.md).
+
+## One engine
+
+The side panel's **Run** button and an MCP tool call both call `replay/service.ts`, which holds the run gate, opens the
+tab, persists the run and calls the one executor. An agent run differs only in where its values come from, who may start
+it (the **Allow agent runs** switch) and the result it returns. There is no second executor, and a run started by an
+agent appears in the panel with the same progress and **Stop** button and is saved in the same history.
+
+## Design decisions and trade-offs
+
+- **Definitions, not values** (ADR-010, ADR-013): shareable files and a smaller privacy surface, at the cost of
+  historical debugging detail.
+- **Strict identity, no guessing** (ADR-016): more stops on unusual pages, but never a wrong click.
+- **Evidence before dispatch** (ADR-017): a step the recording cannot verify is refused. Recordings with a click that
+  changes nothing observable cannot be replayed.
+- **CDP for replay, a content script for recording** (ADR-002, ADR-007, ADR-009): no debugger banner while recording, and
+  no content script or page injection during replay. The price is the banner during runs.
+- **Loopback WebSocket with a pairing token instead of Native Messaging** (ADR-001): simple setup, with the limits listed
+  in [SECURITY.md](SECURITY.md).
+- **Screenshots fail closed** (ADR-011): when safe redaction cannot be established, a step has no screenshot.
+- **Single tab, top frame, one operation at a time:** the supported scope is listed in the [README](../README.md).
+
+## Where to read more
+
+| Topic | Document |
+|---|---|
+| Recording, inputs, typed-value screening, screenshots | [M1_RECORDING.md](M1_RECORDING.md) |
+| Replay, target resolution, verification, cancellation | [M2_REPLAY.md](M2_REPLAY.md) |
+| MCP tools, bridge protocol, authorization | [M3_MCP.md](M3_MCP.md) |
+| Export format and viewer | [M4_EXPORT_VIEWER.md](M4_EXPORT_VIEWER.md) |
+| Data formats | [RECORDING_SCHEMA.md](RECORDING_SCHEMA.md) |
+| Privacy and security model | [SECURITY.md](SECURITY.md) |
+| Decisions | [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
+| Installation and what was tested | [INSTALL.md](INSTALL.md) |
