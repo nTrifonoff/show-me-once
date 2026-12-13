@@ -168,6 +168,26 @@ describe("text input consolidation", () => {
     ]);
   });
 
+  it("labels an input after its field without trailing label punctuation", () => {
+    const field = target("Customer name:", "textbox");
+    const input = createInput([], field, false, null, "in_00000004");
+    expect(input).toMatchObject({
+      label: "Customer name",
+      name: "customer_name",
+    });
+    // The target keeps its recorded name: identity and verification are unchanged.
+    expect(field.name).toBe("Customer name:");
+    expect(
+      createInput(
+        [input],
+        target("Customer name *"),
+        false,
+        null,
+        "in_00000005",
+      ).label,
+    ).toBe("Customer name 2");
+  });
+
   it("derives a valid parameter name from any label", () => {
     expect(
       createInput([], target("", "textbox"), false, null, "in_00000001").name,

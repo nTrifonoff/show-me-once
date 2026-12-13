@@ -1,4 +1,5 @@
 import {
+  displayName,
   endReasons,
   inputDefinitionSchema,
   inputNamePattern,
@@ -505,8 +506,10 @@ export function uniqueName(base: string, taken: ReadonlySet<string>): string {
 }
 
 /**
- * One input per typed value. Labels come from the field's name; identical labels are told apart by
- * section context when it differs, otherwise by a counter. Names are unique parameter identifiers.
+ * One input per typed value. Labels come from the field's name without trailing label punctuation
+ * ("Customer name:" becomes "Customer name"; the target keeps its recorded name, so identity and
+ * verification are unchanged); identical labels are told apart by section context when it
+ * differs, otherwise by a counter. Names are unique parameter identifiers.
  */
 export function createInput(
   existing: readonly InputDefinition[],
@@ -515,10 +518,11 @@ export function createInput(
   maxLength: number | null,
   id: string,
 ): InputDefinition {
-  const base =
+  const base = displayName(
     target.name !== ""
       ? target.name
-      : (target.attributes.placeholder ?? "Text");
+      : (target.attributes.placeholder ?? "Text"),
+  );
   const labels = new Set(existing.map((input) => input.label));
   let label = base;
   if (labels.has(label)) {
