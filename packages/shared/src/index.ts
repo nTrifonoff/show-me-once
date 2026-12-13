@@ -6,4 +6,7 @@ export * from "./template.js";
 export * from "./run.js";
 export * from "./run-inputs.js";
 export * from "./bridge.js";
+export * from "./image.js";
+export * from "./highlight.js";
 export * from "./wording.js";
+export * from "./export.js";
