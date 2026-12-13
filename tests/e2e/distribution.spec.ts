@@ -341,6 +341,32 @@ test("an evaluator pairs the extracted extension with the extracted server and a
     await expect(
       panel.getByRole("button", { name: /Place order · Completed/ }),
     ).toBeVisible();
+    // Its run screenshot opens enlarged in the extracted extension's preview page.
+    await panel
+      .getByRole("button", { name: /Place order · Completed/ })
+      .click();
+    const [preview] = await Promise.all([
+      context.waitForEvent("page"),
+      panel
+        .getByRole("button", {
+          name: "Enlarge the run screenshot in a new tab",
+        })
+        .first()
+        .click(),
+    ]);
+    await preview.waitForLoadState();
+    expect(preview.url()).toMatch(
+      new RegExp(
+        `^chrome-extension://${recorder.extensionId}/preview\\.html\\?run=[0-9a-f-]{36}&step=\\d+$`,
+      ),
+    );
+    await expect(preview.getByRole("heading", { level: 1 })).toHaveText(
+      /^Step \d of 6: /,
+    );
+    await expect(preview.locator(".shot-tag")).toHaveText("Run");
+    await expect(preview.locator(".shot img")).toBeVisible();
+    await expect(preview.locator("body")).not.toContainText("Grace");
+    await preview.close();
   } finally {
     await client.close();
   }

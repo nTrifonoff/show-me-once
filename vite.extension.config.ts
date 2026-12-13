@@ -9,7 +9,8 @@ const root = fileURLToPath(new URL("apps/extension", import.meta.url));
  * background.js (manifest) and may only use static imports. The content script is built separately
  * as a classic script (vite.content.config.ts).
  *
- * Production (default): the side panel and the worker, in dist/extension. The spike build
+ * Production (default): the side panel, the screenshot preview page and the worker, in
+ * dist/extension. The spike build
  * (`--mode spike`, in dist/extension-spike, used only by tests/e2e/cdp-spike.spec.ts) adds the
  * M0 spike page, and its worker entry (src/spike/background.ts) adds the spike page's handlers to
  * the production worker.
@@ -45,6 +46,7 @@ export default defineConfig(({ mode }) => {
         input: {
           background: `${root}/src/${spike ? "spike/" : ""}background.ts`,
           sidepanel: `${root}/sidepanel.html`,
+          preview: `${root}/preview.html`,
           ...(spike ? { spike: `${root}/spike.html` } : {}),
         },
         output: {

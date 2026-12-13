@@ -17,6 +17,7 @@ import { BrandMark } from "./brand.js";
 import { ExportButton } from "./export.js";
 import { runErrorNotices, runNoticeText } from "./run-text.js";
 import { RunDetail, RunForm, RunList } from "./runs.js";
+import { openPreview } from "./preview-link.js";
 import { StepList } from "./timeline.js";
 import {
   displayName,
@@ -674,7 +675,13 @@ function Detail({
       </div>
       <div>
         <h3 className="subsection-title">Steps</h3>
-        <StepList steps={recording.steps} inputs={recording.inputs} />
+        <StepList
+          steps={recording.steps}
+          inputs={recording.inputs}
+          onEnlarge={(step) => {
+            openPreview({ kind: "recording", id: recording.id, step });
+          }}
+        />
       </div>
       <div className="actions">
         {confirmDelete ? (

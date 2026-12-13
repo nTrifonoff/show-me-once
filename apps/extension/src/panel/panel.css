@@ -716,6 +716,59 @@ code {
   box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.14);
   pointer-events: none;
 }
+.shot-frame.zoomable {
+  cursor: zoom-in;
+}
+.shot-enlarge {
+  margin-left: auto;
+  font-size: var(--text-xs);
+}
+.shot-toggle + .shot-enlarge {
+  margin-left: 0;
+}
+
+/* ---- Enlarged screenshot (preview.html, its own tab) ---- */
+
+/* The preview tab fills the window: the screenshot takes the height left below the heading. */
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: 100vh;
+  padding: var(--space-3) var(--space-4);
+}
+.preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.preview-heading {
+  min-width: 0;
+}
+.preview-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.shot-fit {
+  flex: 1;
+  min-height: 0;
+  gap: var(--space-2);
+}
+/* A size container, so the frame can be fitted to it with container units. */
+.shot-fit-area {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 0;
+  container-type: size;
+}
+.shot-fit .shot-head {
+  font-size: var(--text-sm);
+}
+
 .shot-missing {
   display: inline-flex;
   align-items: center;

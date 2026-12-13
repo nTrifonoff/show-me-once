@@ -6,7 +6,7 @@ import type { BundledPackage } from "./bundle-report.ts";
 /** Every file the distribution may contain, relative to its top folder. Anything else fails. */
 const allowedFiles: readonly RegExp[] = [
   /^INSTALL\.md$/,
-  /^extension\/(manifest\.json|background\.js|content\.js|replay-page\.js|sidepanel\.html)$/,
+  /^extension\/(manifest\.json|background\.js|content\.js|replay-page\.js|sidepanel\.html|preview\.html)$/,
   /^extension\/assets\/[a-z0-9_-]+\.(js|css)$/i,
   /^extension\/icons\/icon-(16|32|48|128)\.png$/,
   /^extension\/THIRD_PARTY_NOTICES\.txt$/,
@@ -22,6 +22,7 @@ export const requiredFiles: readonly string[] = [
   "extension/content.js",
   "extension/replay-page.js",
   "extension/sidepanel.html",
+  "extension/preview.html",
   "extension/THIRD_PARTY_NOTICES.txt",
   "mcp-server/index.mjs",
   "mcp-server/THIRD_PARTY_NOTICES.txt",

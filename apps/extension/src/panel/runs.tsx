@@ -36,6 +36,7 @@ import {
   verificationPhrase,
 } from "./run-text.js";
 import { describeStep, displayName, formatDate, shortUrl } from "./text.js";
+import { openPreview } from "./preview-link.js";
 import { InputRef, Screenshot, StepIcon } from "./timeline.js";
 
 type SendRun = (command: RunCommand) => void;
@@ -315,6 +316,9 @@ export function RunDetail({
                       screenshot={result.screenshot}
                       load={getRunScreenshotBlob}
                       evidence="run"
+                      onEnlarge={() => {
+                        openPreview({ kind: "run", id: run.id, step: index });
+                      }}
                       caption={
                         result.status === "stopped"
                           ? "when the run stopped here"

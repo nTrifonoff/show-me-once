@@ -142,6 +142,53 @@ async function recordOrderWithScreenshots(recorder: Recorder): Promise<string> {
   return id;
 }
 
+/**
+ * Clicks an Enlarge control in the side panel and returns the preview tab it opens, after checking
+ * that its address names the record and step by id only: no image data, values or other keys.
+ */
+async function openPreviewTab(
+  context: BrowserContext,
+  control: Locator,
+  expected: { kind: "recording" | "run"; step: number },
+): Promise<Page> {
+  const [preview] = await Promise.all([
+    context.waitForEvent("page"),
+    control.click(),
+  ]);
+  await preview.waitForLoadState();
+  const url = new URL(preview.url());
+  expect(url.pathname).toBe("/preview.html");
+  expect([...url.searchParams.keys()]).toEqual([expected.kind, "step"]);
+  expect(url.searchParams.get(expected.kind)).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  );
+  expect(url.searchParams.get("step")).toBe(String(expected.step));
+  expect(url.href.length).toBeLessThan(200);
+  return preview;
+}
+
+/** Whether Chrome shows the element's focus indicator (`:focus-visible`). */
+async function focusRing(locator: Locator): Promise<boolean> {
+  return locator.evaluate((element) => element.matches(":focus-visible"));
+}
+
+/** The whole image is shown inside the window at its own proportions. */
+async function expectFitted(
+  imageLocator: Locator,
+  image: { width: number; height: number },
+  viewport: { width: number; height: number },
+): Promise<void> {
+  const shown = await imageLocator.boundingBox();
+  if (shown === null) throw new Error("not rendered");
+  expect(
+    Math.abs(shown.width / shown.height - image.width / image.height),
+  ).toBeLessThan(0.01);
+  expect(shown.x).toBeGreaterThanOrEqual(0);
+  expect(shown.y).toBeGreaterThanOrEqual(0);
+  expect(shown.x + shown.width).toBeLessThanOrEqual(viewport.width + 0.5);
+  expect(shown.y + shown.height).toBeLessThanOrEqual(viewport.height + 0.5);
+}
+
 const timelineRows = (page: Page): Locator =>
   page.getByTestId("timeline").getByRole("button");
 
@@ -265,6 +312,53 @@ test("recording: exported as one file and shown in the standalone viewer", async
   await page.getByRole("button", { name: "Zoom to element" }).click();
   await expect(frame).toHaveClass(/focused/);
 
+  // Enlarge: the whole screenshot in a modal dialog, fitted to the window without distortion, with
+  // the same outline and evidence label; Escape or Close closes it and focus returns to Enlarge.
+  const enlargeButton = page.getByRole("button", { name: "Enlarge" });
+  await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  await enlargeButton.click();
+  const lightbox = page.getByRole("dialog", { name: /^Step 1: Fill in/ });
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.locator(".shot-tag")).toHaveText("Recorded evidence");
+  await expect(lightbox.getByRole("button", { name: "Close" })).toBeFocused();
+  // Focus rings follow Chrome's own :focus-visible: opened with the mouse, no ring on Close.
+  expect(await focusRing(lightbox.getByRole("button", { name: "Close" }))).toBe(
+    false,
+  );
+  await expectAligned(
+    lightbox.locator("img"),
+    lightbox.getByTestId("lightbox-highlight"),
+    first.highlight,
+    first.viewport,
+  );
+  await expectFitted(lightbox.locator("img"), first.image, {
+    width: 1400,
+    height: 900,
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  await expect(enlargeButton).toBeFocused();
+  // Closed with a key: the restored focus is shown.
+  expect(await focusRing(enlargeButton)).toBe(true);
+  // A click on the screenshot opens it too; Close closes it.
+  await frame.click();
+  await expect(lightbox).toBeVisible();
+  await lightbox.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  await expect(enlargeButton).toBeFocused();
+  // Closed with the mouse: focus is restored without a ring.
+  expect(await focusRing(enlargeButton)).toBe(false);
+  // From the keyboard: rings shown on Close and, after Escape, on Enlarge.
+  await page.keyboard.press("Enter");
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.getByRole("button", { name: "Close" })).toBeFocused();
+  expect(await focusRing(lightbox.getByRole("button", { name: "Close" }))).toBe(
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  expect(await focusRing(enlargeButton)).toBe(true);
+
   // The panel shows the same screenshot zoomed, aligned the same way, with the same switch.
   const panelShot = panel.locator(".shot").first();
   await expect(panelShot.locator(".shot-frame")).toHaveClass(/focused/);
@@ -282,6 +376,56 @@ test("recording: exported as one file and shown in the standalone viewer", async
     first.highlight,
     first.viewport,
   );
+
+  // Enlarge opens the step in a tab of its own, addressed by ids only, showing the stored image
+  // fitted to the window with the same outline and label. Escape closes the tab.
+  const preview = await openPreviewTab(
+    context,
+    panelShot.getByRole("button", {
+      name: "Enlarge the recorded screenshot in a new tab",
+    }),
+    { kind: "recording", step: 0 },
+  );
+  await expect(preview.getByRole("heading", { level: 1 })).toHaveText(
+    new RegExp(`^Step 1 of ${String(steps)}: Fill in “Customer name”`),
+  );
+  await expect(preview).toHaveTitle(/^Step 1 of .* · Show Me Once$/);
+  await expect(preview.getByText("Place order")).toBeVisible();
+  await expect(preview.locator(".shot-tag")).toHaveText("Recorded");
+  await expect(preview.locator(".shot")).toContainText(
+    "when this step was recorded",
+  );
+  await expect(preview.getByRole("button", { name: "Close" })).toBeFocused();
+  // A new page has seen no pointer input, so Chrome shows the ring on the initial focus.
+  expect(await focusRing(preview.getByRole("button", { name: "Close" }))).toBe(
+    true,
+  );
+  await expectAligned(
+    preview.locator(".shot img"),
+    preview.getByTestId("panel-highlight"),
+    first.highlight,
+    first.viewport,
+  );
+  const previewViewport = preview.viewportSize();
+  if (previewViewport === null) throw new Error("no viewport");
+  await expectFitted(
+    preview.locator(".shot img"),
+    first.image,
+    previewViewport,
+  );
+  // Larger than the side panel shows it (the panel page is a tab here: give it a panel's width).
+  await panel.setViewportSize({ width: 400, height: 900 });
+  const panelImage = await panelShot.locator("img").boundingBox();
+  const previewImage = await preview.locator(".shot img").boundingBox();
+  expect(previewImage?.width ?? 0).toBeGreaterThan(panelImage?.width ?? 0);
+  // The page's own zoom control still works.
+  await preview.getByRole("button", { name: "Zoom to element" }).click();
+  await expect(preview.locator(".shot-frame")).toHaveClass(/focused/);
+  // The tab closes on keydown, so no keyup follows.
+  await Promise.all([
+    preview.waitForEvent("close"),
+    preview.keyboard.down("Escape"),
+  ]);
   // Only the selected screenshot is decoded.
   await expect(page.locator("img")).toHaveCount(1);
 
@@ -431,11 +575,55 @@ test("completed run: exported as one self-contained file and shown as verified",
   ])
     expect(exported.text).not.toContain(secret);
 
+  // Enlarge on a run step shows that run's own screenshot, labelled as run evidence.
+  const firstCaptured = content.run.steps.findIndex(
+    (step) => step.screenshot.status === "captured",
+  );
+  expect(firstCaptured).toBeGreaterThanOrEqual(0);
+  const runPreview = await openPreviewTab(
+    context,
+    panel
+      .getByRole("button", { name: "Enlarge the run screenshot in a new tab" })
+      .first(),
+    { kind: "run", step: firstCaptured },
+  );
+  await expect(runPreview.getByRole("heading", { level: 1 })).toHaveText(
+    new RegExp(`^Step ${String(firstCaptured + 1)} of 6: `),
+  );
+  await expect(runPreview.locator(".shot-tag")).toHaveText("Run");
+  await expect(runPreview.locator(".shot")).toContainText(
+    "after this step passed",
+  );
+  await expect(runPreview.locator("body")).not.toContainText("Grace");
+  const runPreviewUrl = runPreview.url();
+  await Promise.all([
+    runPreview.waitForEvent("close"),
+    runPreview.getByRole("button", { name: "Close" }).click(),
+  ]);
+
   // The recording is deleted: the run export does not need it.
   await panel.getByRole("button", { name: "Back" }).click();
   await panel.getByRole("button", { name: "Delete", exact: true }).click();
   await panel.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(panel.getByText("Recording deleted.")).toBeVisible();
+  // The run keeps its own copy of the recording, so its preview still opens; a deleted
+  // recording's preview or a malformed link shows that nothing is available.
+  const reopened = await context.newPage();
+  await reopened.goto(runPreviewUrl);
+  await expect(reopened.locator(".shot-tag")).toHaveText("Run");
+  const recordingPreview = new URL(runPreviewUrl);
+  recordingPreview.search = `?recording=${content.run.recording.id}&step=0`;
+  await reopened.goto(recordingPreview.href);
+  await expect(reopened.getByRole("alert")).toContainText(
+    "This screenshot is not available",
+  );
+  await expect(reopened.locator(".shot")).toHaveCount(0);
+  recordingPreview.search = "?run=1&step=0";
+  await reopened.goto(recordingPreview.href);
+  await expect(reopened.getByRole("alert")).toContainText(
+    "This screenshot is not available",
+  );
+  await reopened.close();
 
   const viewer = await openViewer(context);
   const { page } = viewer;
@@ -466,8 +654,28 @@ test("completed run: exported as one self-contained file and shown as verified",
     if (runShot.highlight !== null)
       await expectHighlightAligned(page, runShot.highlight, runShot.viewport);
   }
+  if (runShot?.status === "captured") {
+    await page.getByRole("button", { name: "Enlarge" }).click();
+    const runLightbox = page.getByRole("dialog", { name: /^Step 1: / });
+    await expect(runLightbox.locator(".shot-tag")).toHaveText("Run evidence");
+    await expect(runLightbox).toContainText("after this step passed");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  }
   await detail.getByRole("button", { name: "As recorded" }).click();
   await expect(detail).toContainText("Recorded screenshot");
+  const recordedShot = content.run.recording.steps[0]?.screenshot;
+  if (recordedShot?.status === "captured") {
+    await page.getByRole("button", { name: "Enlarge" }).click();
+    await expect(page.getByTestId("lightbox").locator(".shot-tag")).toHaveText(
+      "Recorded evidence",
+    );
+    await page
+      .getByTestId("lightbox")
+      .getByRole("button", { name: "Close" })
+      .click();
+    await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  }
   await timelineRows(page).nth(6).click();
   await expect(detail.getByTestId("verification")).toContainText(
     "destination confirmed",

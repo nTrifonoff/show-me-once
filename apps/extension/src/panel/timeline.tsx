@@ -12,6 +12,7 @@ import {
   Globe,
   ImageOff,
   ListChecks,
+  Maximize2,
   MousePointerClick,
   ShieldLock,
   SquareCheck,
@@ -60,21 +61,29 @@ export type Evidence = "recorded" | "run";
  * A sanitized screenshot from local storage with the target outlined. When the element is small on
  * a large page, the view is zoomed to a region that always contains the whole highlight; one
  * control switches to the full screenshot. Without a highlight the full screenshot is shown.
+ *
+ * `onEnlarge` adds an "Enlarge" control (and makes the image clickable) that opens the step's
+ * screenshot in the preview tab. `fit` is that tab's view: the full screenshot first, sized to fit
+ * the window.
  */
 export function Screenshot({
   screenshot,
   load = getScreenshotBlob,
   evidence,
   caption,
+  onEnlarge,
+  fit = false,
 }: {
   screenshot: ScreenshotRecord;
   load?: (assetId: string) => Promise<Blob | undefined>;
   evidence: Evidence;
   /** When a run screenshot was taken, for example "after this step passed". */
   caption?: string;
+  onEnlarge?: () => void;
+  fit?: boolean;
 }): ReactNode {
   const [url, setUrl] = useState<string>();
-  const [full, setFull] = useState(false);
+  const [full, setFull] = useState(fit);
   const assetId =
     screenshot.status === "captured" ? screenshot.assetId : undefined;
 
@@ -111,8 +120,56 @@ export function Screenshot({
       ? undefined
       : focusLayout(box, region, screenshot.viewport);
   const drawn = layout?.highlight ?? box;
+  const ratio =
+    layout?.aspectRatio ??
+    `${String(screenshot.image.width)} / ${String(screenshot.image.height)}`;
+  const enlarge = url === undefined ? undefined : onEnlarge;
+  const frame =
+    url === undefined ? (
+      <div className="shot-frame shot-loading" aria-hidden />
+    ) : (
+      <div
+        className={`shot-frame${layout === undefined ? "" : " focused"}${enlarge === undefined ? "" : " zoomable"}`}
+        title={enlarge === undefined ? undefined : "Click to enlarge"}
+        onClick={enlarge}
+        style={{
+          ...(layout === undefined ? {} : { aspectRatio: layout.aspectRatio }),
+          // Fitted: as wide as the area below the heading allows while its height (image plus
+          // the frame's 3px of borders) still fits in that area.
+          ...(fit
+            ? { width: `min(100cqw, calc((100cqh - 3px) * (${ratio})))` }
+            : {}),
+        }}
+      >
+        <img
+          src={url}
+          alt={alt}
+          style={
+            layout === undefined
+              ? undefined
+              : {
+                  width: `${String(layout.image.width)}%`,
+                  left: `${String(layout.image.left)}%`,
+                  top: `${String(layout.image.top)}%`,
+                }
+          }
+        />
+        {drawn !== undefined && (
+          <span
+            className="shot-highlight"
+            data-testid="panel-highlight"
+            style={{
+              left: `${String(drawn.left)}%`,
+              top: `${String(drawn.top)}%`,
+              width: `${String(drawn.width)}%`,
+              height: `${String(drawn.height)}%`,
+            }}
+          />
+        )}
+      </div>
+    );
   return (
-    <div className={`shot shot-${evidence}`}>
+    <div className={`shot shot-${evidence}${fit ? " shot-fit" : ""}`}>
       <div className="shot-head">
         <span className="shot-tag">{source}</span>
         <span className="shot-caption">
@@ -131,45 +188,18 @@ export function Screenshot({
             {full ? "Zoom to element" : "Full screenshot"}
           </button>
         )}
+        {enlarge !== undefined && (
+          <button
+            type="button"
+            className="link-button shot-enlarge"
+            aria-label={`Enlarge the ${source.toLowerCase()} screenshot in a new tab`}
+            onClick={enlarge}
+          >
+            <Maximize2 size={12} aria-hidden /> Enlarge
+          </button>
+        )}
       </div>
-      {url === undefined ? (
-        <div className="shot-frame shot-loading" aria-hidden />
-      ) : (
-        <div
-          className={layout === undefined ? "shot-frame" : "shot-frame focused"}
-          style={
-            layout === undefined
-              ? undefined
-              : { aspectRatio: layout.aspectRatio }
-          }
-        >
-          <img
-            src={url}
-            alt={alt}
-            style={
-              layout === undefined
-                ? undefined
-                : {
-                    width: `${String(layout.image.width)}%`,
-                    left: `${String(layout.image.left)}%`,
-                    top: `${String(layout.image.top)}%`,
-                  }
-            }
-          />
-          {drawn !== undefined && (
-            <span
-              className="shot-highlight"
-              data-testid="panel-highlight"
-              style={{
-                left: `${String(drawn.left)}%`,
-                top: `${String(drawn.top)}%`,
-                width: `${String(drawn.width)}%`,
-                height: `${String(drawn.height)}%`,
-              }}
-            />
-          )}
-        </div>
-      )}
+      {fit ? <div className="shot-fit-area">{frame}</div> : frame}
     </div>
   );
 }
@@ -201,10 +231,13 @@ export function StepList({
   steps,
   inputs,
   live = false,
+  onEnlarge,
 }: {
   steps: readonly Step[];
   inputs: readonly InputDefinition[];
   live?: boolean;
+  /** Opens a step's screenshot enlarged (saved recordings only). */
+  onEnlarge?: (stepIndex: number) => void;
 }): ReactNode {
   if (steps.length === 0)
     return (
@@ -250,7 +283,17 @@ export function StepList({
                   {change.property} → {change.after ?? "removed"}
                 </p>
               ))}
-              <Screenshot screenshot={step.screenshot} evidence="recorded" />
+              <Screenshot
+                screenshot={step.screenshot}
+                evidence="recorded"
+                {...(onEnlarge === undefined
+                  ? {}
+                  : {
+                      onEnlarge: () => {
+                        onEnlarge(index);
+                      },
+                    })}
+              />
             </div>
           </li>
         );

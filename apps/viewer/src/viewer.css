@@ -619,6 +619,56 @@ code {
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.12);
   pointer-events: none;
 }
+.shot-frame.zoomable {
+  cursor: zoom-in;
+}
+.shot-enlarge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Enlarged screenshot: the whole image fitted to the window, without distortion. */
+.lightbox {
+  width: min(96vw, 1600px);
+  max-width: 96vw;
+  max-height: 96vh;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.lightbox::backdrop {
+  background: rgba(15, 23, 42, 0.72);
+}
+.lightbox[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.lightbox-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.lightbox-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.lightbox-frame {
+  align-self: center;
+  max-width: 100%;
+}
+/* The image keeps its own proportions; the frame's width fits its height into the window. */
+.lightbox-frame img {
+  width: 100%;
+  height: auto;
+  max-width: none;
+}
 .shot-caption {
   font-size: 12px;
   color: var(--muted);

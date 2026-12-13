@@ -642,6 +642,7 @@ function ShotArea({
           key={view.screenshot.assetId}
           blob={blob}
           screenshot={view.screenshot}
+          title={`Step ${String(row.index + 1)}: ${row.title}`}
           caption={view.caption}
           source={
             source === "run" && row.result !== undefined ? "run" : "recording"
