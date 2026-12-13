@@ -14,7 +14,8 @@ topic needs more detail.
         │  MCP over stdio
         ▼
  MCP server (Node.js, one file: mcp-server/index.mjs)
-        │  WebSocket on 127.0.0.1:47615, authenticated with the pairing token
+        │  WebSocket server on 127.0.0.1:47615; the extension connects to it
+        │  as a client and both sides authenticate with the pairing token
         ▼
  ┌──────────────────────────────── Chrome ────────────────────────────────┐
  │  Service worker ◄── runtime messages ──► Side panel, preview page       │
@@ -28,7 +29,7 @@ topic needs more detail.
  │  (recording only)       isolated world, banner "started debugging"      │
  └─────────────────────────────────────────────────────────────────────────┘
 
- Export file (one JSON) ──► static viewer, any browser, no extension, no network
+ Export file (one JSON) ──► static viewer, any browser, no extension or backend
 ```
 
 ## What runs where
@@ -41,7 +42,7 @@ topic needs more detail.
 | Service worker (`background.js`) | Extension | Owns the single active operation (recording, panel run or agent run), the executor, the CDP session, IndexedDB and the bridge client. Marks interrupted runs on restart and never resumes them. |
 | Extension pages | Side panel (`sidepanel.html`), screenshot preview (`preview.html`) | The user interface: library, recording review, run form and progress, history, agent access, export. The pages hold no engine of their own. |
 | MCP server (`index.mjs`) | A Node.js process started by the MCP client | Speaks MCP on stdio and the bridge protocol to the extension. It offers one tool per saved recording and has no browser access of its own. |
-| Static viewer | Any browser, from `dist/viewer` (hosted on Vercel) | Opens a local export file, validates it and shows the timeline. No extension, backend, login or network request. |
+| Static viewer | Any browser, from `dist/viewer` (hosted on Vercel) | Loads as an ordinary static site, then opens a local export file, validates it and shows the timeline. No extension, backend or login; the file's contents are never uploaded. |
 
 Storage is local: IndexedDB holds recordings, runs and their sanitized screenshots; `chrome.storage.local` holds the
 pairing token and the **Allow agent runs** switch; `chrome.storage.session` holds a draft checkpoint without values or
@@ -51,7 +52,7 @@ images.
 
 1. The MCP client starts `node mcp-server/index.mjs` with two environment variables, the extension id and a pairing
    token. The side panel generates both and shows them in a setup command (**Agent access (MCP)**).
-2. The server listens on `127.0.0.1:47615`. The service worker connects out to it, so the extension needs no host
+2. The server listens on `127.0.0.1:47615`. The extension's service worker is the client and connects out to it, so the extension needs no host
    permission for it. A reconnect backoff and a 30 s alarm restore the connection, and a 20 s heartbeat keeps it alive.
 3. Both sides prove they know the token with a mutual HMAC-SHA256 challenge-response; the token never crosses the
    socket. The server also checks the exact extension origin. Only an authenticated socket is served. Messages are
@@ -71,7 +72,7 @@ Messaging was considered and not needed (ADR-001). Details: [M3_MCP.md](M3_MCP.m
 
 ## Recordings, runs and exports
 
-All three formats are strict Zod schemas in `packages/shared`, validated on every read and write and versioned
+All three formats are strict Zod schemas in `packages/shared`, validated when read from and written to storage and versioned
 independently of the application and of the bridge protocol. [RECORDING_SCHEMA.md](RECORDING_SCHEMA.md) has the field
 reference.
 
@@ -82,7 +83,7 @@ reference.
 - **Run v1:** a full snapshot of the recording it ran, a status (`running`, `completed`, `stopped`, `cancelled`,
   `interrupted`), one entry per step (`passed`, `stopped`, `not_run`, with timing, dispatch state, candidate counts and
   the kinds of verification that held) and, for a run that did not complete, a stop: step, typed reason and dispatch
-  state. A run holds no input values and no page text. It is saved after every event, so it survives the worker.
+  state. A run holds no input values and no text taken from the page during the run; the embedded recording keeps its sanitized names, labels and display URLs. It is saved after every event, so it survives the worker.
 - **Export v1:** one JSON file around a recording or a finished run, with its screenshots embedded as base64 WebP, or
   listed as omitted with a reason. A run export is self-contained: it still opens after its recording is deleted.
   Everything the viewer shows comes from this file.
@@ -93,13 +94,13 @@ Every text field the user edits becomes an input definition: an id, a snake_case
 label, and `multiline` and `maxLength` hints. Exactly one `fill` step refers to each input. **The schema has no field for
 a value.** The original typed text is never stored, not even as a default (ADR-010).
 
-This is a privacy decision of this project, not something the assignment demands for ordinary text: a recording and an
-export can be shared without wondering what was typed. The cost is that a stored run shows which inputs a recording
+This is a privacy decision of this project, not something the assignment demands for ordinary text: it reduces how much of
+what was typed is exposed by a recording, a run or an export. The cost is that a stored run shows which inputs a recording
 has and how each step went, but not what was entered on the run.
 
 Values arrive at run time: as one field per input in the run form, or as the arguments of an MCP tool call. They are
 validated (length, line breaks, control characters), held in the service worker's memory for one run, handed to the
-page script as data, and cleared when the run ends. Where the recording refers to a typed value, for example in a
+page script as data, and released when the run ends (the references are dropped; this is not a guarantee of secure memory erasure). Where the recording refers to a typed value, for example in a
 destination URL, it stores a reference `{{in_…}}`, and replay substitutes the run's value. The engine uses the real
 values to type, to find elements whose text depends on them and to verify results; what is stored stays sanitized.
 
@@ -121,8 +122,8 @@ first-match or best-score fallback.
 | Two elements look the same | Identity includes context, so ordinary duplicates (the same "Delete" in different rows or sections) are told apart. When more than one match remains, the step stops with `ambiguous_target` and the candidate count. Nothing is sent. |
 | The element moves | Three geometry samples must agree before input (`target_moving` otherwise). The point to click is hit-tested to be on the target and not covered (`target_obstructed`), tested again after the pointer moves there, and the identity is confirmed once more before typing. |
 
-The TodoMVC sample shows the second row on purpose. Its run was given the same text for both items, so two checkboxes
-carried the same name and context. The run stopped at step 5 with two matching elements and nothing clicked, which is
+The TodoMVC sample shows the second row on purpose. Its run was given the same text for both items, so two checkbox targets
+matched the same parameterized context: the checkboxes are unnamed, and their container context is the item text. The run stopped at step 5 with two matching elements and nothing clicked, which is
 the intended behaviour: the target was not unique, so the engine refused to guess.
 
 ## Dispatching an action and checking that it worked
@@ -137,7 +138,7 @@ One engine, `replay/executor.ts`, serves every run. For each step:
 4. **Dispatch once** with trusted browser input. A step that was dispatched is never retried.
 5. **Verify delivery.** A temporary listener in the isolated world records the events the action produced. A click must
    reach the intended element as one trusted click; otherwise the step stops with `delivery_not_verified`.
-6. **Verify the effect.** The engine polls until every recorded effect holds, or the step's 10 s deadline passes
+6. **Verify the effect.** The engine polls until every effect that was recorded holds, or the step's 10 s deadline passes
    (`effect_not_verified`).
 7. **Save progress**, then take a screenshot. A missing or failed screenshot never changes a verified step.
 
@@ -173,8 +174,9 @@ have reached the page: `none`, `preparatory` (scroll, pointer move or focus only
 
 ## Real clicks: what the hint means and how it is handled
 
-Pages can tell a click made by a script from a user's click. `element.click()`, `dispatchEvent()` and assigning
-`input.value` produce events with `isTrusted === false`, and some sites ignore or block them.
+Pages can tell a click made by a script from a user's click. Events from `element.click()` and `dispatchEvent()` have
+`isTrusted === false`, and some sites ignore or block them. Assigning `input.value` is a different problem: it changes the
+property but does not fire the `input` or `change` events a page may rely on.
 
 Show Me Once never uses those. Replay sends input through the Chrome DevTools Protocol (`chrome.debugger`) at the browser's
 input layer, which is a different path from page script:
@@ -214,11 +216,11 @@ agent appears in the panel with the same progress and **Stop** button and is sav
 
 - **Definitions, not values** (ADR-010, ADR-013): shareable files and a smaller privacy surface, at the cost of
   historical debugging detail.
-- **Strict identity, no guessing** (ADR-016): more stops on unusual pages, but never a wrong click.
+- **Strict identity, no guessing** (ADR-016): more stops on unusual pages, but the engine matches strictly and refuses ambiguity rather than guessing. This does not guarantee that every element is identified correctly.
 - **Evidence before dispatch** (ADR-017): a step the recording cannot verify is refused. Recordings with a click that
   changes nothing observable cannot be replayed.
 - **CDP for replay, a content script for recording** (ADR-002, ADR-007, ADR-009): no debugger banner while recording, and
-  no content script or page injection during replay. The price is the banner during runs.
+  replay does not use the recording content script, though it evaluates its replay bundle in a CDP isolated world. The price is the banner during runs.
 - **Loopback WebSocket with a pairing token instead of Native Messaging** (ADR-001): simple setup, with the limits listed
   in [SECURITY.md](SECURITY.md).
 - **Screenshots fail closed** (ADR-011): when safe redaction cannot be established, a step has no screenshot.

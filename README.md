@@ -4,8 +4,9 @@ Show Me Once is a Chrome extension that records a browser task once and runs it 
 inputs. Each recording is also offered to AI agents as a tool through a local MCP server. Everything runs on your
 computer: no backend, account, telemetry or external AI service.
 
-- **Record:** click through a task in one tab. Every text field you type in becomes an input; clicks, checkboxes,
-  radio buttons and dropdown choices are replayed as recorded.
+- **Record:** click through a task in one tab. Every ordinary text field you type in becomes an input (password
+  and other sensitive fields and unsupported controls do not); clicks, checkboxes, radio buttons and dropdown choices are
+  replayed as recorded.
 - **Run:** pick a recording, change the inputs and run it in a new tab. Each step finds its element again, acts
   through real browser input and checks that it worked. If it cannot tell which element to use or whether a step
   worked, it stops and says why.
@@ -90,11 +91,12 @@ saves, but it cannot recognize everything (see [Privacy](#privacy-at-a-glance)).
 2. Click **Stop**. The review lists the steps, the inputs and a warning for any step that cannot be replayed.
 3. Name the recording, adjust input labels if you like, and click **Save** (or **Discard**).
 
-Every text field you typed in is now an input. The typed text itself is not stored.
+Every ordinary text field you typed in is now an input; sensitive fields and unsupported controls are recorded as markers
+(see [Supported interactions](#supported-interactions)). The typed text itself is not stored.
 
 ### 6. Run it with different inputs
 
-1. Open the recording in the library. The run form shows one field per input; change the values.
+1. Open the recording in the library. The run form shows one empty field per input, because the recorded text was not kept: enter the values for this run.
 2. Click **Run**. A new tab opens at the start page and comes to the front, and Chrome shows a "started debugging this
    browser" banner while the run controls it. The panel shows "Step k of N" and what each step confirmed. Leave that
    window alone until the run ends.
@@ -124,7 +126,7 @@ The viewer's start page offers these five files as downloads. They are also in
 
 | File | Site | What it shows |
 |---|---|---|
-| `pizza-order-recording.json` | httpbin.org | The Pizza Order recording: 8 steps, 4 text inputs (name, telephone, e-mail, delivery instructions), a size radio button, two topping checkboxes and the submit button. Its fixed choices are radio buttons and checkboxes, not a dropdown. |
+| `pizza-order-recording.json` | httpbin.org | The Pizza Order recording: 8 steps, 4 text inputs (name, telephone, e-mail, delivery instructions), a size radio button, two topping checkboxes and the submit button. |
 | `pizza-order-run.json` | httpbin.org | The same recording replayed with different values: completed, 8 of 8 steps verified. |
 | `todomvc-recording.json` | TodoMVC (React) | Adding two items, completing one and opening the Active filter: 6 steps, 2 inputs. |
 | `todomvc-run-stopped.json` | TodoMVC (React) | A run that **stopped on purpose**. Both items were given the same text, so two checkboxes matched the recorded target. The run verified 4 steps, stopped at step 5 with `ambiguous_target` (2 matching elements, nothing clicked) and did not execute step 6. |
@@ -161,8 +163,8 @@ Details and the reasoning are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Detection is pattern-based.** Names, addresses and other ordinary page text that match no pattern can remain
   visible. Masking the literal text a user typed is not anonymization: in the Wikipedia sample the search term is masked,
   but the autocomplete thumbnail and the article that follows still identify it. Inspect an export before sharing it.
-- **The MCP bridge is local.** It listens on `127.0.0.1` only and needs the pairing token; **Allow agent runs** is a
-  separate, per-call permission. The channel is not encrypted and local software running as you is outside the threat
+- **The MCP bridge is local.** It listens on `127.0.0.1` only and needs the pairing token; **Allow agent runs** is an
+  authorization switch that is checked on every tool call; it is not an interactive approval of each call. The channel is not encrypted and local software running as you is outside the threat
   model.
 
 See [docs/SECURITY.md](docs/SECURITY.md).
@@ -178,11 +180,13 @@ See [docs/SECURITY.md](docs/SECURITY.md).
 | Enter in a single-line field | Fixed key press | The recorded effect happens, for example navigation or a new list item. |
 | Navigation by link, form submit, route change or address | Evidence on the step, or a navigate step | The page reaches the recorded destination, compared with the run values substituted. |
 
-**Not supported.** These are recorded as explicit markers, the review warns about them, and a run stops at the marker
-before sending any input: password and other sensitive fields; date, time, range and colour controls; file inputs;
-rich-text editors; iframes and shadow DOM; multi-select lists; double-click; keys other than Enter (Escape, arrows in
-widgets); tabs or windows a page opens; back and forward; and pages where the extension cannot run (`chrome://`, the Web
-Store, the PDF viewer).
+**Not supported.** The recorder recognizes these and records an explicit marker; the review warns about it, and a run
+stops at the marker before sending any input: password and other sensitive fields; date, time, range and colour
+controls; file inputs; rich-text editors; iframes and shadow DOM; multi-select lists; double-click; keys such as Escape
+and arrows in widgets; tabs or windows a page opens; back and forward; navigations to a URL that cannot be stored
+safely; and a navigation to a page the recorder cannot run on. Other interactions (drag, hover, scrolling) are not
+captured at all. Recording cannot start on pages where the extension cannot run (`chrome://`, the Web Store, the PDF
+viewer); the panel refuses with a notice.
 
 That a run stops at a marker is covered by automated tests. By hand, only the recording review was observed for an
 unsupported control (the time field on the Pizza Order form); replaying that control was not tried.
@@ -202,10 +206,11 @@ unsupported control (the time field on the Pizza Order form); replaying that con
 
 - A run opens a new tab and needs it in front: the window must stay focused, and Chrome shows its debugging banner.
   Recording, panel runs and agent runs exclude one another.
-- Top frame of one tab only. Recordings cannot be edited. Each wait is bounded (10 s per step); destinations with volatile
+- Top frame of one tab only. A saved recording cannot be edited or renamed: its name and input labels can be changed only in the review before
+  saving, and steps cannot be changed or removed. Each wait is bounded (10 s per step); destinations with volatile
   URL parameters stop the step. Login steps must be recorded from after the login.
-- Stopping prevents later actions. It cannot undo an action that was already delivered, and such a step is reported with
-  an unknown outcome (`in_flight_unknown`).
+- Stopping prevents later actions. It cannot undo an action that was already delivered. Depending on when the stop
+  arrives, that step's outcome may be unknown, and then it is reported as `in_flight_unknown`.
 - Stopping instead of guessing is intended behaviour: an ambiguous target, an unexpected navigation or an unverifiable
   step ends the run with a reason.
 
