@@ -11,6 +11,8 @@ import {
   type RunCommand,
   type RunToPanel,
 } from "../replay/messages.js";
+import { runErrorNotices } from "./run-text.js";
+import { errorNotices } from "./text.js";
 
 /** Run updates: the latest run seen (live or just finished), rejections and notices. */
 export interface RunChannel {
@@ -35,6 +37,7 @@ export function useWorker(): {
   runs: RunChannel;
   send: (command: PanelCommand | RunCommand) => void;
   dismiss: () => void;
+  clearSuccessNotices: () => void;
   clearRejection: () => void;
 } {
   const [state, setState] = useState<PanelState>();
@@ -98,10 +101,31 @@ export function useWorker(): {
   const dismiss = useCallback(() => {
     setNotice(undefined);
   }, []);
+  /** Clears confirmations ("Run deleted.") once they are stale; errors stay until dismissed. */
+  const clearSuccessNotices = useCallback(() => {
+    setNotice((previous) =>
+      previous !== undefined && errorNotices.has(previous.code)
+        ? previous
+        : undefined,
+    );
+    setRuns((previous) =>
+      previous.notice === undefined || runErrorNotices.has(previous.notice.code)
+        ? previous
+        : { ...previous, notice: undefined },
+    );
+  }, []);
   const clearRejection = useCallback(() => {
     setRuns((previous) => ({ ...previous, rejection: undefined }));
   }, []);
-  return { state, notice, runs, send, dismiss, clearRejection };
+  return {
+    state,
+    notice,
+    runs,
+    send,
+    dismiss,
+    clearSuccessNotices,
+    clearRejection,
+  };
 }
 
 export interface TargetTab {

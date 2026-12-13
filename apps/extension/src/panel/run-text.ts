@@ -38,6 +38,12 @@ export const inputErrorText: Record<RunInputError, string> = {
   control_characters: "Contains characters that cannot be typed.",
 };
 
+/** Run notices that report a failure; the others confirm something and may be cleared. */
+export const runErrorNotices = new Set<RunNoticeCode>([
+  "run_save_failed",
+  "run_delete_failed",
+]);
+
 export const runNoticeText: Record<RunNoticeCode, string> = {
   run_saved_late: "The run's last state was saved after a retry.",
   run_save_failed:

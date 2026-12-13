@@ -1077,6 +1077,10 @@ test("side panel: run with inputs, see each step, stop a run, reopen and delete 
   await expect(
     panel.getByRole("button", { name: /Place order · Cancelled/ }),
   ).toBeVisible();
+  // The confirmation is cleared once the user moves on; it does not follow them into another run.
+  await panel.getByRole("button", { name: /Place order · Cancelled/ }).click();
+  await expect(panel.getByTestId("run-outcome")).toContainText("Cancelled");
+  await expect(panel.getByText("Run deleted.")).toHaveCount(0);
   const stored = await storedEverything(recorder);
   for (const value of ["Grace", "Hopper", "grace@example", "ada@example"])
     expect(stored).not.toContain(value);

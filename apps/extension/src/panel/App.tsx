@@ -15,7 +15,7 @@ import { getRun, listRecordings, listRuns } from "../storage/db.js";
 import { AgentAccess } from "./agent.js";
 import { BrandMark } from "./brand.js";
 import { ExportButton } from "./export.js";
-import { runNoticeText } from "./run-text.js";
+import { runErrorNotices, runNoticeText } from "./run-text.js";
 import { RunDetail, RunForm, RunList } from "./runs.js";
 import { StepList } from "./timeline.js";
 import {
@@ -42,9 +42,40 @@ type Send = (command: PanelCommand | RunCommand) => void;
 const shownRuns = 10;
 
 export function App(): ReactNode {
-  const { state, notice, runs, send, dismiss, clearRejection } = useWorker();
-  const [openId, setOpenId] = useState<string>();
-  const [openRunId, setOpenRunId] = useState<string>();
+  const {
+    state,
+    notice,
+    runs,
+    send: sendToWorker,
+    dismiss,
+    clearSuccessNotices,
+    clearRejection,
+  } = useWorker();
+  const [openId, setOpenIdState] = useState<string>();
+  const [openRunId, setOpenRunIdState] = useState<string>();
+  // A confirmation ("Run deleted.") belongs to the moment it appeared: it is cleared when the user
+  // starts something or moves to another view, and when a run starts. Errors stay until dismissed.
+  const send = useCallback(
+    (command: Parameters<typeof sendToWorker>[0]) => {
+      clearSuccessNotices();
+      sendToWorker(command);
+    },
+    [sendToWorker, clearSuccessNotices],
+  );
+  const openRecording = useCallback(
+    (id: string | undefined) => {
+      clearSuccessNotices();
+      setOpenIdState(id);
+    },
+    [clearSuccessNotices],
+  );
+  const openRun = useCallback(
+    (runId: string | undefined) => {
+      clearSuccessNotices();
+      setOpenRunIdState(runId);
+    },
+    [clearSuccessNotices],
+  );
   const [savedRuns, setSavedRuns] = useState<Run[]>([]);
   const liveRun = runs.run;
   const runActive = liveRun?.status === "running";
@@ -65,12 +96,12 @@ export function App(): ReactNode {
   const liveStatus = liveRun?.status;
   useEffect(() => {
     if (liveId === undefined) return;
-    if (liveStatus === "running") setOpenRunId(liveId);
+    if (liveStatus === "running") openRun(liveId);
     else reloadRuns();
-  }, [liveId, liveStatus, reloadRuns]);
+  }, [liveId, liveStatus, reloadRuns, openRun]);
   useEffect(() => {
     if (runs.notice?.code === "run_deleted") {
-      setOpenRunId(undefined);
+      setOpenRunIdState(undefined);
       reloadRuns();
     }
   }, [runs.notice, reloadRuns]);
@@ -95,8 +126,8 @@ export function App(): ReactNode {
   useEffect(() => {
     if (notice?.code === "saved" || notice?.code === "deleted") reload();
     if (notice?.code === "saved" && notice.recordingId !== undefined)
-      setOpenId(notice.recordingId);
-    if (notice?.code === "deleted") setOpenId(undefined);
+      setOpenIdState(notice.recordingId);
+    if (notice?.code === "deleted") setOpenIdState(undefined);
   }, [notice, reload]);
 
   let body: ReactNode;
@@ -108,7 +139,7 @@ export function App(): ReactNode {
         live={liveRun?.id === openRunId ? liveRun : undefined}
         send={send}
         onBack={() => {
-          setOpenRunId(undefined);
+          openRun(undefined);
         }}
       />
     );
@@ -125,10 +156,10 @@ export function App(): ReactNode {
         <Library
           library={library}
           send={send}
-          onOpen={setOpenId}
+          onOpen={openRecording}
           runs={savedRuns}
           runActive={runActive}
-          onOpenRun={setOpenRunId}
+          onOpenRun={openRun}
         />
       ) : (
         <Detail
@@ -137,10 +168,10 @@ export function App(): ReactNode {
           runs={savedRuns.filter((run) => run.recording.id === open.id)}
           channel={runs}
           runActive={runActive}
-          onOpenRun={setOpenRunId}
+          onOpenRun={openRun}
           clearRejection={clearRejection}
           onBack={() => {
-            setOpenId(undefined);
+            openRecording(undefined);
           }}
         />
       );
@@ -160,8 +191,7 @@ export function App(): ReactNode {
         <p
           key={runs.notice.serial}
           className={
-            runs.notice.code === "run_save_failed" ||
-            runs.notice.code === "run_delete_failed"
+            runErrorNotices.has(runs.notice.code)
               ? "notice notice-error"
               : "notice"
           }
