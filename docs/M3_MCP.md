@@ -224,11 +224,14 @@ Performed by the user in installed Chrome with Claude Code as the MCP client (no
 | Saved run history in the panel | Passed |
 | Tool catalog after a save and a delete | Updated; passed |
 | Privacy of the results the user supplied | No input values or tokens in the MCP results |
+| **Reset pairing** after the source-review fix (retest) | Passed: the old credential was invalidated (server refused), re-pairing with the new setup command worked, a call was rejected until **Allow agent runs** was turned on again, and a call then completed |
 
-These results were obtained before the source-review fixes (final-save reporting, reset turning agent runs off,
-generic unexpected-argument errors, catalog publication failure, 30-minute timeout cap), which are covered by the
-automated tests above. Not performed manually: forced service-worker termination during an agent run, a final-save
-failure, and a catalog publication failure (both are hard to provoke in installed Chrome).
+The rows above the retest were obtained before the source-review fixes (final-save reporting, reset turning agent
+runs off, generic unexpected-argument errors, catalog publication failure, 30-minute timeout cap), which are covered
+by the automated tests above; the pairing-reset retest was performed by the user after the fixes. Cancellation of an
+agent run that is in progress when the pairing is reset is verified by the automated test only. Not performed
+manually: forced service-worker termination during an agent run, a final-save failure, and a catalog publication
+failure (both are hard to provoke in installed Chrome).
 
 ## Limitations
 
