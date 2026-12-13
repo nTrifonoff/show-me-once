@@ -9,6 +9,8 @@ import {
   type LoadedExport,
 } from "./load.js";
 import { BrandMark } from "./brand.js";
+import { downloadableSamples } from "./sample-files.js";
+import { SampleDownloads } from "./SampleDownloads.js";
 import { Viewer } from "./Viewer.js";
 
 type ViewState =
@@ -60,6 +62,7 @@ export function App(): ReactNode {
             passed and where and why the run stopped.
           </p>
           <FilePicker onFile={open} primary />
+          <SampleDownloads samples={downloadableSamples} />
         </section>
       );
       break;

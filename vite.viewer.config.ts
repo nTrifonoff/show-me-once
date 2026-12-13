@@ -35,7 +35,9 @@ const csp: Plugin = {
 
 /**
  * The standalone viewer: static files only. Relative asset paths (`base: "./"`) so it works from
- * any directory, including a GitHub Pages repository subpath. Output: dist/viewer.
+ * any directory (the browser tests serve it under /viewer/; Vercel serves dist/viewer as the site
+ * root). Nothing is inlined into the script, so the sample downloads stay separate static files.
+ * Output: dist/viewer.
  */
 export default defineConfig({
   root,
@@ -46,6 +48,7 @@ export default defineConfig({
     outDir: fileURLToPath(new URL("dist/viewer", import.meta.url)),
     emptyOutDir: true,
     target: "es2022",
+    assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
   },
 });
