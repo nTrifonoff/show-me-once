@@ -151,8 +151,8 @@ export function RunForm({
       )}
       {refusal !== undefined && (
         <p className="banner banner-warn">
-          The run will stop before step {refusal.index + 1}:{" "}
-          {stopReasonText[refusal.plan.reason]}
+          With the current input values, the run will stop before step{" "}
+          {refusal.index + 1}: {stopReasonText[refusal.plan.reason]}
         </p>
       )}
       {rejection !== undefined && (

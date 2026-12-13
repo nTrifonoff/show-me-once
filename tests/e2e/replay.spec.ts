@@ -1025,11 +1025,14 @@ test("side panel: run with inputs, see each step, stop a run, reopen and delete 
   ).toBeVisible();
   // Values are typed into labelled fields; an empty email makes the last step unverifiable.
   await panel.getByLabel(/Customer name/).fill("Grace Hopper");
+  // The warning names the current values and keeps the specific reason.
   await expect(
-    panel.getByText(/The run will stop before step 6/),
+    panel.getByText(
+      "With the current input values, the run will stop before step 6: This step's result cannot be checked with what was recorded, so it was not performed.",
+    ),
   ).toBeVisible();
   await panel.getByLabel(/Email/).fill("grace@example.test");
-  await expect(panel.getByText(/The run will stop before step/)).toHaveCount(0);
+  await expect(panel.getByText(/the run will stop before step/)).toHaveCount(0);
   await panel.getByRole("button", { name: "Run" }).click();
 
   // The panel follows the run and shows its outcome.

@@ -103,6 +103,42 @@ describe("planStep", () => {
     });
   });
 
+  it("the run form's warning and the run agree: an Enter whose destination path is the input is refused only while it is empty", () => {
+    // The shape of a search recording (fill, Enter, a redirect to /wiki/<term>). The side panel
+    // warns with firstRefusal on the form's current values, which start empty; a run (panel or
+    // agent) plans each step with planStep on the values it was given.
+    const recording = recordingOf([
+      step(1, { type: "fill", target, inputId: a }),
+      step(
+        2,
+        { type: "press", target, key: "Enter" },
+        {
+          navigation: {
+            kind: "document",
+            displayUrl: `https://w.example/wiki/{{${a}}}`,
+            verifyUrl: `https://w.example/wiki/{{${a}}}`,
+            inputDependent: true,
+          },
+          fieldCleared: true,
+        },
+      ),
+    ]);
+    const empty = new Map([[a, ""]]);
+    const supplied = new Map([[a, "Albert Einstein"]]);
+    expect(firstRefusal(recording, empty)).toMatchObject({
+      index: 1,
+      plan: {
+        reason: "effect_unverifiable",
+        detail: { evidence: "navigation" },
+      },
+    });
+    expect(planStep(recording, 1, empty)).toEqual(
+      firstRefusal(recording, empty)?.plan,
+    );
+    expect(firstRefusal(recording, supplied)).toBeUndefined();
+    expect(planStep(recording, 1, supplied)).toMatchObject({ kind: "press" });
+  });
+
   it("refuses navigation evidence the run values cannot establish", () => {
     const recording = recordingOf([
       step(1, { type: "fill", target, inputId: a }),
