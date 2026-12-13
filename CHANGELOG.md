@@ -2,7 +2,7 @@
 
 Application versions follow Semantic Versioning. The file formats and the bridge protocol have their own versions.
 
-## 1.0.0 (not yet released)
+## 1.0.0 (2026-12-13)
 
 First release.
 
@@ -21,11 +21,10 @@ First release.
 - **Export and viewer:** a recording or run exports as one JSON file with its screenshots. The static viewer opens it
   offline and shows the timeline, the screenshots and, for a stopped run, where and why it stopped.
 - **Distribution:** `show-me-once-1.0.0.zip` with the unpacked extension, the MCP server, `INSTALL.md` and third-party
-  notices. It is intended to be attached to a GitHub Release `v1.0.0`; that release has not been created.
+  notices, for the GitHub Release `v1.0.0`.
 - **Hosted viewer and samples:** the viewer is also built as a static site (Vercel). It offers five sample exports from
   real websites as downloads: a Pizza Order recording and completed run, a TodoMVC recording and a run that stopped at an
-  ambiguous target, and a completed Wikipedia Search run started through Claude Code. The catalogue is committed; its
-  deployment is pending.
+  ambiguous target, and a completed Wikipedia Search run started through Claude Code.
 
 Formats: Recording v1, Run v1, Export v1. Bridge protocol v2.
 
