@@ -28,6 +28,7 @@ import {
   rejectionText,
   runStatusText,
   stopDetailText,
+  stopPositionText,
   stopReasonText,
   verificationText,
 } from "./run-text.js";
@@ -231,9 +232,7 @@ export function RunDetail({
         >
           <p className="strong">
             {runStatusText[run.status]}
-            {stop.stepIndex >= 0
-              ? ` at step ${String(stop.stepIndex + 1)}`
-              : " before the first step"}
+            {stopPositionText(run)}
           </p>
           <p>{stopReasonText[stop.reason]}</p>
           {stopDetailText(stop.detail) !== undefined && (

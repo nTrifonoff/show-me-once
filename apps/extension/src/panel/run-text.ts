@@ -12,6 +12,7 @@ export {
   dispatchText,
   runStatusText,
   stopDetailText,
+  stopPositionText,
   stopReasonText,
   verificationText,
 } from "@show-me-once/shared";

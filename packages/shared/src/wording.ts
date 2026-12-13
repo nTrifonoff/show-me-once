@@ -4,8 +4,10 @@ import type {
   Step,
   UnsupportedReason,
 } from "./recording.js";
+import { stopsAfterLastStep } from "./run.js";
 import type {
   DispatchState,
+  Run,
   RunStatus,
   StopDetail,
   StopReason,
@@ -227,4 +229,13 @@ export function stopDetailText(detail: StopDetail | null): string | undefined {
   if (detail.evidence !== undefined)
     return `Not confirmed: ${verificationText[detail.evidence]}.`;
   return undefined;
+}
+
+/** Where a finished run stopped, as a phrase that follows its status ("Stopped at step 2"). */
+export function stopPositionText(run: Pick<Run, "stop" | "steps">): string {
+  const stepIndex = run.stop?.stepIndex ?? -1;
+  if (stepIndex >= 0) return ` at step ${String(stepIndex + 1)}`;
+  return stopsAfterLastStep(run)
+    ? " after the last step"
+    : " before the first step";
 }

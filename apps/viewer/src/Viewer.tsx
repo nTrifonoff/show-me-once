@@ -4,6 +4,8 @@ import {
   omissionText,
   runStatusText,
   stopDetailText,
+  stopPositionText,
+  stopsAfterLastStep,
   stopReasonText,
   verificationText,
   withInputLabels,
@@ -58,8 +60,9 @@ export function Viewer({ loaded }: { loaded: LoadedExport }): ReactNode {
   const rows = useMemo(() => timeline(content), [content]);
   const [selected, setSelected] = useState<Selection>(() => {
     const stoppedAt = run?.stop?.stepIndex;
-    if (stoppedAt === undefined) return 0;
-    return stoppedAt === -1 ? "start" : stoppedAt;
+    if (run === undefined || stoppedAt === undefined) return 0;
+    if (stoppedAt >= 0) return stoppedAt;
+    return stopsAfterLastStep(run) ? run.steps.length - 1 : "start";
   });
   const [source, setSource] = useState<ShotSource>(
     run === undefined ? "recording" : "run",
@@ -190,10 +193,7 @@ function Outcome({ run }: { run: Run }): ReactNode {
     >
       <p className="strong">
         {runStatusText[run.status]}
-        {stop.stepIndex >= 0
-          ? ` at step ${String(stop.stepIndex + 1)}`
-          : " before the first step"}
-        : {stopReasonText[stop.reason]}
+        {stopPositionText(run)}: {stopReasonText[stop.reason]}
       </p>
       {detail !== undefined && <p>{detail}</p>}
       <p className="small">{dispatchText[stop.dispatch]}</p>
@@ -415,7 +415,8 @@ function Inputs({
 // ---- Selected step ----
 
 function StartDetail({ run }: { run: Run }): ReactNode {
-  const stop = run.stop?.stepIndex === -1 ? run.stop : null;
+  const stop =
+    run.stop?.stepIndex === -1 && !stopsAfterLastStep(run) ? run.stop : null;
   const { recording } = run;
   return (
     <section className="card detail" aria-labelledby="detail-title">

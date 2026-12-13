@@ -288,6 +288,18 @@ function terminalInconsistency(
 }
 export type Run = z.infer<typeof runSchema>;
 
+/**
+ * A stop outside the steps (index -1) is either before the first step or, when every step passed,
+ * after the last one (the final save failed, or the run was interrupted after its last step).
+ */
+export function stopsAfterLastStep(run: Pick<Run, "stop" | "steps">): boolean {
+  return (
+    run.stop?.stepIndex === -1 &&
+    run.steps.length > 0 &&
+    run.steps.every((step) => step.status === "passed")
+  );
+}
+
 /** Validates untrusted data (storage, import). Unknown versions are rejected, not migrated. */
 export function parseRun(
   value: unknown,

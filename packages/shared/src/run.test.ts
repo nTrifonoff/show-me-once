@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { InputDefinition, Recording } from "./recording.js";
-import { parseRun, runSchema, type Run, type RunStep } from "./run.js";
+import {
+  parseRun,
+  runSchema,
+  stopsAfterLastStep,
+  type Run,
+  type RunStep,
+} from "./run.js";
 import { validateRunInputs } from "./run-inputs.js";
+import { stopPositionText } from "./wording.js";
 
 const input = (overrides: Partial<InputDefinition> = {}): InputDefinition => ({
   id: "in_00000001",
@@ -350,6 +357,13 @@ describe("finished run consistency", () => {
     after.stop = { ...before.stop, reason: "checkpoint_failed" };
     after.steps = steps3.map(passed);
     expect(valid(after)).toBe(true);
+    expect([stopsAfterLastStep(before), stopsAfterLastStep(after)]).toEqual([
+      false,
+      true,
+    ]);
+    expect(stopPositionText(before)).toBe(" before the first step");
+    expect(stopPositionText(after)).toBe(" after the last step");
+    expect(stopPositionText(stopped())).toBe(" at step 2");
     const partial = structuredClone(after);
     partial.steps[2] = notRun("st_00000003");
     expect(valid(partial)).toBe(false);
