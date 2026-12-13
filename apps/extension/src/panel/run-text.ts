@@ -46,8 +46,12 @@ export const runNoticeText: Record<RunNoticeCode, string> = {
   run_delete_failed: "The run could not be deleted.",
 };
 
-/** "Step 3 of 6" for a run in progress; the outcome for a finished one. */
-export function progressText(run: Run): string {
+/** Steps passed so far. */
+export const passedCount = (run: Run): number =>
+  run.steps.filter((step) => step.status === "passed").length;
+
+/** "Step 3 of 6" while running ("Opening the start page…" before it); "4 of 6 steps passed" after. */
+export function countText(run: Run): string {
   const total = run.steps.length;
   if (run.status === "running") {
     const current = run.steps.findIndex(
@@ -57,6 +61,12 @@ export function progressText(run: Run): string {
       ? "Opening the start page…"
       : `Step ${String(Math.max(current, 0) + 1)} of ${String(total)}`;
   }
-  const passed = run.steps.filter((step) => step.status === "passed").length;
-  return `${runStatusText[run.status]} · ${String(passed)} of ${String(total)} steps passed`;
+  return `${String(passedCount(run))} of ${String(total)} steps passed`;
+}
+
+/** "Step 3 of 6" for a run in progress; the outcome for a finished one. */
+export function progressText(run: Run): string {
+  return run.status === "running"
+    ? countText(run)
+    : `${runStatusText[run.status]} · ${countText(run)}`;
 }

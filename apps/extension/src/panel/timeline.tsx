@@ -1,5 +1,8 @@
 import {
+  focusLayout,
+  focusRegion,
   highlightBox,
+  inputNamedAfterField,
   type InputDefinition,
   type Screenshot as ScreenshotRecord,
   type Step,
@@ -23,6 +26,7 @@ import {
   isWeakTarget,
   omissionText,
   shortUrl,
+  withInputLabels,
 } from "./text.js";
 
 export function StepIcon({ step }: { step: Step }): ReactNode {
@@ -49,18 +53,28 @@ export function StepIcon({ step }: { step: Step }): ReactNode {
   }
 }
 
-/** A sanitized screenshot from local storage, with the target outlined. */
+/** Which record a screenshot is evidence from. */
+export type Evidence = "recorded" | "run";
+
+/**
+ * A sanitized screenshot from local storage with the target outlined. When the element is small on
+ * a large page, the view is zoomed to a region that always contains the whole highlight; one
+ * control switches to the full screenshot. Without a highlight the full screenshot is shown.
+ */
 export function Screenshot({
   screenshot,
   load = getScreenshotBlob,
-  alt = "Page when this step was recorded (fields, entered values and recognized sensitive text covered)",
+  evidence,
+  caption,
 }: {
   screenshot: ScreenshotRecord;
   load?: (assetId: string) => Promise<Blob | undefined>;
-  alt?: string;
+  evidence: Evidence;
+  /** When a run screenshot was taken, for example "after this step passed". */
+  caption?: string;
 }): ReactNode {
   const [url, setUrl] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
+  const [full, setFull] = useState(false);
   const assetId =
     screenshot.status === "captured" ? screenshot.assetId : undefined;
 
@@ -87,31 +101,99 @@ export function Screenshot({
       </p>
     );
   }
-  if (url === undefined)
-    return <div className="shot shot-loading" aria-hidden />;
+  const source = evidence === "run" ? "Run" : "Recorded";
+  const alt = `${source} screenshot, ${caption ?? "when this step was recorded"} (fields, entered values and recognized sensitive text covered)`;
   const box = highlightBox(screenshot.highlight, screenshot.viewport);
+  const region =
+    box === undefined ? undefined : focusRegion(box, screenshot.viewport);
+  const layout =
+    box === undefined || region === undefined || full
+      ? undefined
+      : focusLayout(box, region, screenshot.viewport);
+  const drawn = layout?.highlight ?? box;
   return (
-    <button
-      type="button"
-      className={expanded ? "shot shot-expanded" : "shot"}
-      onClick={() => {
-        setExpanded(!expanded);
-      }}
-      aria-label={expanded ? "Collapse screenshot" : "Expand screenshot"}
-    >
-      <img src={url} alt={alt} />
-      {box !== undefined && (
-        <span
-          className="shot-highlight"
-          style={{
-            left: `${String(box.left)}%`,
-            top: `${String(box.top)}%`,
-            width: `${String(box.width)}%`,
-            height: `${String(box.height)}%`,
-          }}
-        />
+    <div className={`shot shot-${evidence}`}>
+      <div className="shot-head">
+        <span className="shot-tag">{source}</span>
+        <span className="shot-caption">
+          {[caption, box === undefined ? "no element position" : undefined]
+            .filter((part) => part !== undefined)
+            .join(" · ")}
+        </span>
+        {region !== undefined && (
+          <button
+            type="button"
+            className="link-button shot-toggle"
+            onClick={() => {
+              setFull(!full);
+            }}
+          >
+            {full ? "Zoom to element" : "Full screenshot"}
+          </button>
+        )}
+      </div>
+      {url === undefined ? (
+        <div className="shot-frame shot-loading" aria-hidden />
+      ) : (
+        <div
+          className={layout === undefined ? "shot-frame" : "shot-frame focused"}
+          style={
+            layout === undefined
+              ? undefined
+              : { aspectRatio: layout.aspectRatio }
+          }
+        >
+          <img
+            src={url}
+            alt={alt}
+            style={
+              layout === undefined
+                ? undefined
+                : {
+                    width: `${String(layout.image.width)}%`,
+                    left: `${String(layout.image.left)}%`,
+                    top: `${String(layout.image.top)}%`,
+                  }
+            }
+          />
+          {drawn !== undefined && (
+            <span
+              className="shot-highlight"
+              data-testid="panel-highlight"
+              style={{
+                left: `${String(drawn.left)}%`,
+                top: `${String(drawn.top)}%`,
+                width: `${String(drawn.width)}%`,
+                height: `${String(drawn.height)}%`,
+              }}
+            />
+          )}
+        </div>
       )}
-    </button>
+    </div>
+  );
+}
+
+/**
+ * The input a "Fill in" step stands for, as a parameter (label and name, never a value). Other fill
+ * steps already name their input in the title.
+ */
+export function InputRef({
+  step,
+  inputs,
+}: {
+  step: Step;
+  inputs: readonly InputDefinition[];
+}): ReactNode {
+  const { action } = step;
+  if (action.type !== "fill") return null;
+  const input = inputs.find((candidate) => candidate.id === action.inputId);
+  if (input === undefined || !inputNamedAfterField(input, action.target.name))
+    return null;
+  return (
+    <p className="step-note">
+      Input parameter <code className="param">{input.name}</code>
+    </p>
   );
 }
 
@@ -145,6 +227,7 @@ export function StepList({
             </span>
             <div className="step-body">
               <p className="step-title">{describeStep(step, inputs)}</p>
+              <InputRef step={step} inputs={inputs} />
               {marker && (
                 <p className="step-note warn">
                   Replay will stop here. This interaction cannot be replayed.
@@ -159,7 +242,7 @@ export function StepList({
               {navigation !== undefined && (
                 <p className="step-note">
                   Then {navigation.kind === "document" ? "opened" : "showed"}{" "}
-                  {shortUrl(navigation.displayUrl)}
+                  {withInputLabels(shortUrl(navigation.displayUrl), inputs)}
                 </p>
               )}
               {step.effects?.stateChanges?.map((change) => (
@@ -167,7 +250,7 @@ export function StepList({
                   {change.property} → {change.after ?? "removed"}
                 </p>
               ))}
-              <Screenshot screenshot={step.screenshot} />
+              <Screenshot screenshot={step.screenshot} evidence="recorded" />
             </div>
           </li>
         );

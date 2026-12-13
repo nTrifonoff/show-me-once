@@ -172,6 +172,11 @@ test("recording: exported as one file and shown in the standalone viewer", async
   await panel.getByRole("button", { name: /Place order.*inputs/ }).click();
   const exported = await exportFrom(panel);
 
+  // Side panel text uses the panel's own type scale, not Chrome's 75 % extension-page default.
+  expect(
+    await panel.evaluate(() => getComputedStyle(document.body).fontSize),
+  ).toBe("13px");
+
   expect(exported.fileName).toMatch(
     /^show-me-once-recording-place-order-\d{4}-\d{2}-\d{2}-\d{4}\.json$/,
   );

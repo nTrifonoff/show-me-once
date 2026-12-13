@@ -4,6 +4,7 @@ import {
   type Recording,
   type Run,
   type RunInputError,
+  type RunStatus,
   type RunStep,
 } from "@show-me-once/shared";
 import {
@@ -22,8 +23,10 @@ import { firstRefusal } from "../replay/plan.js";
 import { getRunScreenshotBlob } from "../storage/db.js";
 import { ExportButton } from "./export.js";
 import {
+  countText,
   dispatchText,
   inputErrorText,
+  passedCount,
   progressText,
   rejectionText,
   runStatusText,
@@ -32,8 +35,8 @@ import {
   stopReasonText,
   verificationText,
 } from "./run-text.js";
-import { describeStep, shortUrl } from "./text.js";
-import { Screenshot, StepIcon } from "./timeline.js";
+import { describeStep, displayName, formatDate, shortUrl } from "./text.js";
+import { InputRef, Screenshot, StepIcon } from "./timeline.js";
 
 type SendRun = (command: RunCommand) => void;
 
@@ -87,51 +90,64 @@ export function RunForm({
   };
 
   return (
-    <form className="stack run-form" onSubmit={submit} noValidate>
-      <h3 className="subsection-title">Run</h3>
-      {recording.inputs.map((input) => {
-        const error = errors.get(input.name);
-        const id = `run-input-${input.id}`;
-        return (
-          <label className="field" key={input.id} htmlFor={id}>
-            <span>{input.label}</span>
-            {input.multiline ? (
-              <textarea
-                id={id}
-                value={valueOf(input)}
-                aria-invalid={error !== undefined}
-                onChange={(event) => {
-                  setValues({ ...values, [input.name]: event.target.value });
-                }}
-              />
-            ) : (
-              <input
-                id={id}
-                value={valueOf(input)}
-                aria-invalid={error !== undefined}
-                autoComplete="off"
-                onChange={(event) => {
-                  setValues({ ...values, [input.name]: event.target.value });
-                }}
-              />
-            )}
-            {error !== undefined && error !== "missing" && (
-              <span className="field-error small">{inputErrorText[error]}</span>
-            )}
-          </label>
-        );
-      })}
+    <form
+      className="card stack run-form"
+      onSubmit={submit}
+      noValidate
+      aria-labelledby="run-form-title"
+    >
+      <h3 className="card-title" id="run-form-title">
+        Run
+      </h3>
+      {recording.inputs.length === 0 ? (
+        <p className="muted small">
+          No inputs: this recording runs exactly as recorded.
+        </p>
+      ) : (
+        recording.inputs.map((input) => {
+          const error = errors.get(input.name);
+          const id = `run-input-${input.id}`;
+          return (
+            <label className="field" key={input.id} htmlFor={id}>
+              <span className="field-label">
+                {displayName(input.label)}{" "}
+                <code className="param">{input.name}</code>
+              </span>
+              {input.multiline ? (
+                <textarea
+                  id={id}
+                  value={valueOf(input)}
+                  aria-invalid={error !== undefined}
+                  onChange={(event) => {
+                    setValues({ ...values, [input.name]: event.target.value });
+                  }}
+                />
+              ) : (
+                <input
+                  id={id}
+                  value={valueOf(input)}
+                  aria-invalid={error !== undefined}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setValues({ ...values, [input.name]: event.target.value });
+                  }}
+                />
+              )}
+              {error !== undefined && error !== "missing" && (
+                <span className="field-error small">
+                  {inputErrorText[error]}
+                </span>
+              )}
+            </label>
+          );
+        })
+      )}
       {recording.inputs.length > 0 && (
         <p className="muted small">
           An empty input clears its field. Values are used for this run only and
           are not saved.
         </p>
       )}
-      <p className="muted small run-target">
-        {recording.start.url === null
-          ? "The start page address was not stored, so this recording cannot open its start page."
-          : `Opens a new tab at ${shortUrl(recording.start.displayUrl)} in this window and brings it to the front. Keep it in front: the run acts only on the visible tab and stops if another tab or window takes focus.`}
-      </p>
       {refusal !== undefined && (
         <p className="banner banner-warn">
           The run will stop before step {refusal.index + 1}:{" "}
@@ -143,16 +159,17 @@ export function RunForm({
           {rejectionText[rejection.reason]}
         </p>
       )}
-      <div className="actions">
-        <button type="submit" className="button primary" disabled={!canRun}>
-          <Play size={14} aria-hidden /> Run
-        </button>
-        {busy && (
-          <span className="muted small">
-            Another recording or run is in progress.
-          </span>
-        )}
-      </div>
+      <button type="submit" className="button primary block" disabled={!canRun}>
+        <Play size={14} aria-hidden /> Run
+      </button>
+      {busy && (
+        <p className="muted small">Another recording or run is in progress.</p>
+      )}
+      <p className="muted small run-target">
+        {recording.start.url === null
+          ? "The start page address was not stored, so this recording cannot open its start page."
+          : `Opens a new tab at ${shortUrl(recording.start.displayUrl)} in this window and brings it to the front. Keep it in front: the run acts only on the visible tab and stops if another tab or window takes focus.`}
+      </p>
     </form>
   );
 }
@@ -199,13 +216,10 @@ export function RunDetail({
       </button>
       <div className="run-header">
         <div className="grow">
-          <h2 className="section-title">{recording.name}</h2>
+          <h2 className="page-title">{recording.name}</h2>
           <p className="muted small">
-            Run {new Date(run.startedAt).toLocaleString()} · new tab at{" "}
+            Run {formatDate(run.startedAt)} · new tab at{" "}
             {shortUrl(recording.start.displayUrl)}
-          </p>
-          <p className="strong" aria-live="polite" data-testid="run-progress">
-            {progressText(run)}
           </p>
         </div>
         {running && (
@@ -216,16 +230,27 @@ export function RunDetail({
               send({ type: "run_stop" });
             }}
           >
-            <Square size={12} aria-hidden /> Stop
+            <Square size={12} aria-hidden className="fill" /> Stop
           </button>
         )}
       </div>
+      <p className="strong" aria-live="polite" data-testid="run-progress">
+        {progressText(run)}
+      </p>
+      {running && (
+        <progress
+          className="progress"
+          max={run.steps.length}
+          value={passedCount(run)}
+          aria-label="Steps passed"
+        />
+      )}
       {stop !== null && (
         <div
           className={
-            run.status === "cancelled"
-              ? "banner banner-warn"
-              : "banner banner-error"
+            run.status === "stopped"
+              ? "banner banner-error"
+              : "banner banner-warn"
           }
           role="status"
           data-testid="run-outcome"
@@ -242,7 +267,7 @@ export function RunDetail({
         </div>
       )}
       {run.status === "completed" && (
-        <p className="banner" role="status" data-testid="run-outcome">
+        <p className="banner banner-ok" role="status" data-testid="run-outcome">
           Completed: every step was performed and its result confirmed.
         </p>
       )}
@@ -262,20 +287,22 @@ export function RunDetail({
               </span>
               <div className="step-body">
                 <p className="step-title">
-                  <StepIcon step={step} />{" "}
+                  <span className="inline-icon">
+                    <StepIcon step={step} />
+                  </span>
                   {describeStep(step, recording.inputs)}
                 </p>
+                <InputRef step={step} inputs={recording.inputs} />
                 {result.verification.length > 0 && (
-                  <p className="step-note">
+                  <p className="step-note ok">
+                    Verified:{" "}
                     {result.verification
                       .map((entry) => verificationText[entry.kind])
                       .join(" · ")}
                   </p>
                 )}
                 {result.status === "stopped" && stop !== null && (
-                  <p className="step-note warn">
-                    {stopReasonText[stop.reason]}
-                  </p>
+                  <p className="step-note bad">{stopReasonText[stop.reason]}</p>
                 )}
                 {(result.status === "passed" || result.status === "stopped") &&
                   !(
@@ -285,10 +312,11 @@ export function RunDetail({
                     <Screenshot
                       screenshot={result.screenshot}
                       load={getRunScreenshotBlob}
-                      alt={
+                      evidence="run"
+                      caption={
                         result.status === "stopped"
-                          ? "Page when the run stopped (fields, entered values and recognized sensitive text covered)"
-                          : "Page after this step ran (fields, entered values and recognized sensitive text covered)"
+                          ? "when the run stopped here"
+                          : "after this step passed"
                       }
                     />
                   )}
@@ -341,6 +369,20 @@ export function RunDetail({
   );
 }
 
+function RunListIcon({ status }: { status: RunStatus }): ReactNode {
+  switch (status) {
+    case "completed":
+      return <CircleCheck size={16} aria-hidden className="ok" />;
+    case "stopped":
+      return <CircleX size={16} aria-hidden className="bad" />;
+    case "running":
+      return <LoaderCircle size={16} aria-hidden className="spin" />;
+    case "cancelled":
+    case "interrupted":
+      return <Minus size={16} aria-hidden className="warn-ink" />;
+  }
+}
+
 /** Saved runs, newest first; at most `limit` are listed. */
 export function RunList({
   runs,
@@ -356,22 +398,27 @@ export function RunList({
   if (runs.length === 0) return <p className="muted small">No runs yet.</p>;
   return (
     <>
-      <ul className="library run-list">
+      <ul className="list run-list">
         {runs.slice(0, limit).map((run) => (
           <li key={run.id}>
             <button
               type="button"
-              className="library-item"
+              className="list-item"
               onClick={() => {
                 onOpen(run.id);
               }}
             >
-              <span className="library-name">
-                {showRecording ? `${run.recording.name} · ` : ""}
-                {runStatusText[run.status]}
+              <span className="list-icon">
+                <RunListIcon status={run.status} />
               </span>
-              <span className="muted small">
-                {new Date(run.startedAt).toLocaleString()} · {progressText(run)}
+              <span className="list-body">
+                <span className="list-name">
+                  {showRecording ? `${run.recording.name} · ` : ""}
+                  {runStatusText[run.status]}
+                </span>
+                <span className="muted small">
+                  {countText(run)} · {formatDate(run.startedAt)}
+                </span>
               </span>
             </button>
           </li>

@@ -2,7 +2,6 @@ import type { Recording, Run } from "@show-me-once/shared";
 import {
   ArrowLeft,
   Circle,
-  Disc,
   Save,
   Square,
   Trash,
@@ -14,15 +13,19 @@ import type { PanelCommand, PanelState } from "../recording/messages.js";
 import type { RunCommand } from "../replay/messages.js";
 import { getRun, listRecordings, listRuns } from "../storage/db.js";
 import { AgentAccess } from "./agent.js";
+import { BrandMark } from "./brand.js";
 import { ExportButton } from "./export.js";
 import { runNoticeText } from "./run-text.js";
 import { RunDetail, RunForm, RunList } from "./runs.js";
 import { StepList } from "./timeline.js";
 import {
+  displayName,
   endText,
   errorNotices,
+  formatDate,
   isMarker,
   noticeText,
+  plural,
   shortUrl,
 } from "./text.js";
 import {
@@ -147,7 +150,7 @@ export function App(): ReactNode {
     <div className="app">
       <header className="app-header">
         <span className="brand">
-          <Disc size={18} aria-hidden /> Show Me Once
+          <BrandMark /> Show Me Once
         </span>
       </header>
       {notice !== undefined && (
@@ -213,7 +216,7 @@ function RecordButton({
     <div className="record-target">
       <button
         type="button"
-        className="button primary"
+        className="button primary block"
         disabled={tab === undefined || !tab.recordable || runActive}
         onClick={() => {
           if (tab !== undefined) send({ type: "start", tabId: tab.id });
@@ -221,7 +224,7 @@ function RecordButton({
       >
         <Circle size={14} aria-hidden className="record-dot" /> Record this tab
       </button>
-      <p className="muted small">
+      <p className="muted small truncate">
         {tab === undefined
           ? "No tab selected."
           : tab.recordable
@@ -265,7 +268,7 @@ function Library({
       )}
       {library.recordings.length === 0 ? (
         <div className="empty">
-          <Disc size={28} aria-hidden />
+          <BrandMark size={32} />
           <h2>No recordings yet</h2>
           <p className="muted">
             Open the page where your task starts and press Record. Do the task
@@ -276,32 +279,37 @@ function Library({
       ) : (
         <>
           <h2 className="section-title">Recordings</h2>
-          <ul className="library">
+          <ul className="list">
             {library.recordings.map((recording) => {
               const markers = recording.steps.filter(isMarker).length;
               return (
                 <li key={recording.id}>
                   <button
                     type="button"
-                    className="library-item"
+                    className="list-item"
                     onClick={() => {
                       onOpen(recording.id);
                     }}
                   >
-                    <span className="library-name">{recording.name}</span>
-                    <span className="muted small">
-                      {shortUrl(recording.start.displayUrl)} ·{" "}
-                      {recording.steps.length} steps · {recording.inputs.length}{" "}
-                      inputs · {new Date(recording.createdAt).toLocaleString()}
-                    </span>
-                    {(markers > 0 || recording.end.reason !== "stopped") && (
-                      <span className="badge warn">
-                        <TriangleExclamationPoint size={12} aria-hidden />
-                        {markers > 0
-                          ? `Stops at ${String(markers)} step${markers === 1 ? "" : "s"}`
-                          : "Incomplete"}
+                    <span className="list-body">
+                      <span className="list-name">{recording.name}</span>
+                      <span className="muted small truncate">
+                        {shortUrl(recording.start.displayUrl)}
                       </span>
-                    )}
+                      <span className="muted small">
+                        {plural(recording.steps.length, "step")} ·{" "}
+                        {plural(recording.inputs.length, "input")} ·{" "}
+                        {formatDate(recording.createdAt)}
+                      </span>
+                      {(markers > 0 || recording.end.reason !== "stopped") && (
+                        <span className="chip chip-warn">
+                          <TriangleExclamationPoint size={12} aria-hidden />
+                          {markers > 0
+                            ? `Stops at ${plural(markers, "step")}`
+                            : "Incomplete"}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 </li>
               );
@@ -384,8 +392,12 @@ function ActiveRecording({
         <span className="live-dot" aria-hidden />
         <div className="grow">
           <p className="strong">Recording</p>
-          <p className="muted small">
+          <p className="muted small truncate">
             {state.start.title ?? shortUrl(state.start.displayUrl)}
+          </p>
+          <p className="muted small">
+            {plural(state.steps.length, "step")} ·{" "}
+            {plural(state.inputs.length, "input")}
           </p>
         </div>
         <button
@@ -395,7 +407,7 @@ function ActiveRecording({
             send({ type: "stop" });
           }}
         >
-          <Square size={12} aria-hidden /> Stop
+          <Square size={12} aria-hidden className="fill" /> Stop
         </button>
       </div>
       {!state.tabActive && (
@@ -429,7 +441,9 @@ function Review({ state, send }: { state: Active; send: Send }): ReactNode {
     (state.start.title ?? shortUrl(state.start.displayUrl)).slice(0, 120),
   );
   const [labels, setLabels] = useState<Record<string, string>>(() =>
-    Object.fromEntries(state.inputs.map((input) => [input.id, input.label])),
+    Object.fromEntries(
+      state.inputs.map((input) => [input.id, displayName(input.label)]),
+    ),
   );
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const markers = state.steps.filter(isMarker).length;
@@ -481,13 +495,14 @@ function Review({ state, send }: { state: Active; send: Send }): ReactNode {
           <>
             <p className="muted small">
               Typed values are not saved. You supply each input when the
-              recording runs.
+              recording runs. Name each input for the people and agents who will
+              fill it in.
             </p>
             <ul className="inputs">
               {state.inputs.map((input) => (
                 <li key={input.id}>
                   <label className="field">
-                    <span className="muted small">{input.name}</span>
+                    <code className="param align-start">{input.name}</code>
                     <input
                       value={labels[input.id] ?? ""}
                       maxLength={120}
@@ -587,10 +602,14 @@ function Detail({
         <ArrowLeft size={14} aria-hidden /> Recordings
       </button>
       <div>
-        <h2 className="section-title">{recording.name}</h2>
+        <h2 className="page-title">{recording.name}</h2>
+        <p className="muted small truncate">
+          {shortUrl(recording.start.displayUrl)}
+        </p>
         <p className="muted small">
-          {shortUrl(recording.start.displayUrl)} ·{" "}
-          {new Date(recording.createdAt).toLocaleString()}
+          {plural(recording.steps.length, "step")} ·{" "}
+          {plural(recording.inputs.length, "input")} · recorded{" "}
+          {formatDate(recording.createdAt)}
         </p>
       </div>
       {recording.end.reason !== "stopped" && (
@@ -608,21 +627,6 @@ function Detail({
           before running.
         </p>
       )}
-      <div>
-        <h3 className="subsection-title">Inputs</h3>
-        {recording.inputs.length === 0 ? (
-          <p className="muted small">None.</p>
-        ) : (
-          <ul className="input-list">
-            {recording.inputs.map((input) => (
-              <li key={input.id}>
-                <span>{input.label}</span>{" "}
-                <code className="muted small">{input.name}</code>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
       <RunForm
         recording={recording}
         send={send}

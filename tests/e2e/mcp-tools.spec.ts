@@ -514,8 +514,10 @@ test("resetting the pairing in the side panel stops the agent run and turns agen
 
   const pending = mcp.call(orderTool, values);
   const runId = await runningFirstStep(recorder, seen);
-  await panel.getByRole("button", { name: "Show setup command" }).click();
+  // Reset is reachable without revealing the setup command and its token.
   await panel.getByRole("button", { name: "Reset pairing…" }).click();
+  await expect(panel.locator(".command")).toHaveCount(0);
+  await expect(panel.locator("body")).not.toContainText(mcp.token);
   await panel.getByRole("button", { name: "Reset", exact: true }).click();
 
   // The old connection is dropped with its request: the caller learns nothing more than that.

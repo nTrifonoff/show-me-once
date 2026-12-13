@@ -6,11 +6,23 @@ import type { NoticeCode } from "../recording/messages.js";
 // Step and screenshot wording is shared with the viewer.
 export {
   describeStep,
+  displayName,
   omissionText,
   shortUrl,
   unsupportedText,
   withInputLabels,
 } from "@show-me-once/shared";
+
+/** "1 input", "3 inputs". */
+export const plural = (count: number, noun: string): string =>
+  `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+
+/** A stored timestamp in the user's locale, compact: "Dec 13, 2026, 9:12 AM". */
+export const formatDate = (iso: string): string =>
+  new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 
 export const endText: Record<EndReason, string> = {
   stopped: "Stopped",
