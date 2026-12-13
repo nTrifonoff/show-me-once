@@ -7,16 +7,20 @@ verification, cancellation, persistence and run history. The agent gets a compac
 
 ## Setup
 
-Requires Node 22, pnpm, Chrome 125 or later and Claude Code. From the repository root:
+Since M5.2 the evaluator distribution needs no source build: see [INSTALL.md](INSTALL.md). From a source checkout
+(Node 22, pnpm, Chrome 125 or later and Claude Code):
 
 1. `pnpm install` and `pnpm build`.
 2. `chrome://extensions` → Developer mode → **Load unpacked** → `dist/extension` (or **Reload** it).
 3. Open the side panel (toolbar icon). At the bottom, **Agent access (MCP)** → **Show setup command** → **Copy**,
-   and run the command once **from the repository root** in PowerShell or Git Bash (cmd.exe: replace the last
-   argument with `"%CD%\dist\mcp-server\index.js"`):
-   `claude mcp add show-me-once -e SHOW_ME_ONCE_EXTENSION_ID=<id> -e SHOW_ME_ONCE_TOKEN=<token> -- node "$PWD/dist/mcp-server/index.js"`
-4. Start a new Claude Code session. `/mcp` lists `show-me-once`; the panel shows **Connected · N tools** within
-   about 30 s.
+   and run the command once **from `dist`** (the folder that contains `mcp-server`; in the distribution, its top
+   folder) in PowerShell or Git Bash (cmd.exe: replace the last argument with `"%CD%\mcp-server\index.mjs"`):
+   `claude mcp add show-me-once -e SHOW_ME_ONCE_EXTENSION_ID=<id> -e SHOW_ME_ONCE_TOKEN=<token> -- node "$PWD/mcp-server/index.mjs"`
+   (Until M5.1 the command named `$PWD/dist/mcp-server/index.js` and was run from the repository root; such a
+   registration must be removed and added again: see the README, "Source checkout: registering again after the
+   change to `index.mjs`".)
+4. Start a new Claude Code session in the same folder. `/mcp` lists `show-me-once`; the panel shows
+   **Connected · N tools** within about 30 s.
 5. Turn on **Allow agent runs** in the panel (off by default).
 
 The panel shows the connection state (not set up, connecting, connected with the number of tools, not connected,
@@ -140,7 +144,7 @@ needed and was removed. The run is visible and stoppable in the panel like a man
 ## Bridge protocol v2
 
 Contracts live in `packages/shared/src/bridge.ts` (Zod, strict objects) and are parsed on both sides; the server is
-bundled with Vite (`vite.mcp.config.ts`) so it uses the same module. The handshake is unchanged from v1; v1
+bundled with Vite (`vite.mcp.config.ts`) so it uses the same module (since M5.2 with all its dependencies, ADR-024). The handshake is unchanged from v1; v1
 messages are refused with close code 4426.
 
 | Direction | Message |

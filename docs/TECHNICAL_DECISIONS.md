@@ -33,3 +33,23 @@
   URLs in `<img>` (imported strings would become resource locations), re-encoding images in the viewer (needs a
   decode first), separate recording and run files (a run must stand alone).
 - ADR-014 (M1, final privacy correction; decisions approved): after a sensitive entry, recording stops (`privacy_stop`) when another document announces itself, before any of its metadata or screenshots are processed: the worker never has the sensitive value, so it cannot screen that document, and replay stops at the sensitive marker anyway. Values of unsupported controls and rich text are tracked and screened like typed text rather than stopping, so ordinary forms with a date or time field still record fully. Tracking limits stop the recording instead of dropping values. The 20 s keep-alive stays: it runs only while recording and prevents the idle-stop interruption.
+- ADR-024 (M5.2): an evaluator distribution without a source build. (1) The MCP server is one standalone ES module
+  (`dist/mcp-server/index.mjs`) with every runtime dependency bundled by the existing Vite build (`ssr.noExternal`);
+  only Node built-ins remain imports (CommonJS dependencies reach them through `createRequire`). This supersedes
+  ADR-021's "dependencies external"; entry point, SDK use, stdio and bridge are unchanged. `.mjs` makes it a module
+  without a `package.json` beside it. ws's optional native add-ons (`bufferutil`, `utf-8-validate`) are replaced by
+  stubs that throw inside ws's own try/catch, so ws uses its JavaScript implementation; nothing is looked up on disk.
+  The server reports the application version from the root `package.json` (build-time constant). (2) The production
+  extension (`pnpm build`, `dist/extension`) contains the side panel and the worker only; the spike build
+  (`pnpm build:spike`, `dist/extension-spike`) uses its own worker entry, `spike/background.ts`, which imports the
+  production worker and adds the spike page's handlers. A build-time flag was rejected: the scenarios module builds
+  its tables with top-level calls, so the bundler kept it behind a false condition. Product browser tests use the
+  production build with the side panel page as their harness page. (3) A Vite plugin (`scripts/bundle-report.ts`)
+  lists the third-party packages actually rendered into each production bundle, refuses unexpected licenses and
+  development or test modules; `pnpm package` reproduces each package's LICENSE/NOTICE files in
+  `THIRD_PARTY_NOTICES.txt` per artifact, checks the staged files (allowlist, spike and fixture markers, source maps,
+  pairing tokens, local paths and git identity, versions) and writes the ZIP with fflate (pinned dev dependency:
+  in-process and identical on every platform; Windows `tar.exe` writes ZIPs but Git Bash's and Linux's `tar` do not).
+  Rejected: a custom ZIP writer, copying `node_modules` (the SDK alone would add express, hono and others that are
+  never loaded), a compiled Node executable, an installer. (4) The setup command names `$PWD/mcp-server/index.mjs`
+  and is run from the extracted folder (in a source checkout, `dist`), which matches both layouts.
