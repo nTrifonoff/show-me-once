@@ -14,6 +14,7 @@ import type { PanelCommand, PanelState } from "../recording/messages.js";
 import type { RunCommand } from "../replay/messages.js";
 import { getRun, listRecordings, listRuns } from "../storage/db.js";
 import { AgentAccess } from "./agent.js";
+import { ExportButton } from "./export.js";
 import { runNoticeText } from "./run-text.js";
 import { RunDetail, RunForm, RunList } from "./runs.js";
 import { StepList } from "./timeline.js";
@@ -665,15 +666,18 @@ function Detail({
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              setConfirmDelete(true);
-            }}
-          >
-            <Trash size={14} aria-hidden /> Delete
-          </button>
+          <>
+            <ExportButton target={{ kind: "recording", id: recording.id }} />
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setConfirmDelete(true);
+              }}
+            >
+              <Trash size={14} aria-hidden /> Delete
+            </button>
+          </>
         )}
       </div>
     </section>

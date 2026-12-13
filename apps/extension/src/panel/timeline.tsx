@@ -1,7 +1,8 @@
-import type {
-  InputDefinition,
-  Screenshot as ScreenshotRecord,
-  Step,
+import {
+  highlightBox,
+  type InputDefinition,
+  type Screenshot as ScreenshotRecord,
+  type Step,
 } from "@show-me-once/shared";
 import {
   CornerDownLeft,
@@ -88,7 +89,7 @@ export function Screenshot({
   }
   if (url === undefined)
     return <div className="shot shot-loading" aria-hidden />;
-  const { highlight, viewport } = screenshot;
+  const box = highlightBox(screenshot.highlight, screenshot.viewport);
   return (
     <button
       type="button"
@@ -99,14 +100,14 @@ export function Screenshot({
       aria-label={expanded ? "Collapse screenshot" : "Expand screenshot"}
     >
       <img src={url} alt={alt} />
-      {highlight !== null && (
+      {box !== undefined && (
         <span
           className="shot-highlight"
           style={{
-            left: `${String((highlight.x / viewport.width) * 100)}%`,
-            top: `${String((highlight.y / viewport.height) * 100)}%`,
-            width: `${String((highlight.width / viewport.width) * 100)}%`,
-            height: `${String((highlight.height / viewport.height) * 100)}%`,
+            left: `${String(box.left)}%`,
+            top: `${String(box.top)}%`,
+            width: `${String(box.width)}%`,
+            height: `${String(box.height)}%`,
           }}
         />
       )}

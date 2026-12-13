@@ -1,4 +1,9 @@
-import type { OmissionReason, Rect, Screenshot } from "@show-me-once/shared";
+import {
+  screenshotLimits,
+  type OmissionReason,
+  type Rect,
+  type Screenshot,
+} from "@show-me-once/shared";
 import { measurementSchema, type Measurement } from "./messages.js";
 
 /**
@@ -24,8 +29,9 @@ export interface SanitizedScreenshot {
   readonly blob: Blob;
 }
 
-const maxImageWidth = 1280;
-const maxImageBytes = 600 * 1024;
+/** Shared with the export and the viewer, which accept nothing larger. */
+const maxImageWidth = screenshotLimits.maxWidth;
+const maxImageBytes = screenshotLimits.maxBytes;
 const regionPaddingCss = 4;
 const redactionColor = "#3f4652";
 /** chrome.tabs.captureVisibleTab allows two calls per second. */

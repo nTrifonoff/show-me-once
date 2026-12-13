@@ -20,6 +20,7 @@ import { useState, type ReactNode } from "react";
 import type { RunCommand, RunToPanel } from "../replay/messages.js";
 import { firstRefusal } from "../replay/plan.js";
 import { getRunScreenshotBlob } from "../storage/db.js";
+import { ExportButton } from "./export.js";
 import {
   dispatchText,
   inputErrorText,
@@ -297,31 +298,34 @@ export function RunDetail({
           );
         })}
       </ol>
-      {!running && (
-        <div className="actions">
-          {confirmDelete ? (
-            <>
-              <span className="small">Delete this run?</span>
-              <button
-                type="button"
-                className="button danger"
-                onClick={() => {
-                  send({ type: "run_delete", runId: run.id });
-                }}
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  setConfirmDelete(false);
-                }}
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
+      <div className="actions">
+        {running ? (
+          <ExportButton target={{ kind: "run", id: run.id }} disabled />
+        ) : confirmDelete ? (
+          <>
+            <span className="small">Delete this run?</span>
+            <button
+              type="button"
+              className="button danger"
+              onClick={() => {
+                send({ type: "run_delete", runId: run.id });
+              }}
+            >
+              Delete
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setConfirmDelete(false);
+              }}
+            >
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <ExportButton target={{ kind: "run", id: run.id }} />
             <button
               type="button"
               className="button"
@@ -331,9 +335,9 @@ export function RunDetail({
             >
               <Trash size={14} aria-hidden /> Delete run
             </button>
-          )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </section>
   );
 }
