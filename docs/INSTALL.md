@@ -6,10 +6,12 @@ runs on your computer: no account, backend or telemetry.
 You need:
 
 - Google Chrome 125 or later (desktop)
-- Node.js 22 (`node --version` prints `v22.…`)
+- Node.js 22 (`node --version` prints `v22.…`) to run the MCP server. Node.js 24 passed the automated server tests
+  only; see "What was tested" below.
 - Claude Code, Claude Desktop or another MCP client that starts local servers over stdio
 
-No source code, pnpm or `npm install` is needed. Tested on Windows 10 with Node.js 22; see "What was tested" below.
+No source code, pnpm or `npm install` is needed (building from source needs Node.js 22 and pnpm). Tested on Windows 10
+with Node.js 22; see "What was tested" below.
 
 ## 1. Extract
 
@@ -118,12 +120,15 @@ To uninstall, remove the extension in `chrome://extensions`, remove the registra
 
 ## What was tested
 
-On Windows 10 with Node.js 22.24:
+On Windows 10 with Node.js 22.24, except where Node.js 24 is named:
 
 - Automated: the ZIP extracted by Windows' own Expand-Archive into a folder with spaces; the extension loaded in
   Playwright's Chromium; the setup command read from its side panel; the server it names started from the extracted
   folder and driven by the official MCP SDK client: discovery after a save, refusal while agent runs are off, a
   completed run with new values, the run in the history.
+- Automated with Node.js 24.24 running the server: the tests above and the MCP tool tests (clean stdout, discovery,
+  refused calls, completed and cancelled runs, pairing reset, server loss and restart, port collision). Claude Code
+  and the manual steps below used Node.js 22 only.
 - The setup command with Claude Code 2.1.332, using a separate test configuration: in Windows PowerShell 5.1, Git
   Bash and cmd.exe (`%CD%` form) from a folder with spaces; project-local (offered only in that folder) and user scope
   (offered from another folder); Claude Code started the server ("Connected"); `claude mcp remove`.

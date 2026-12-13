@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Show Me Once",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Record a browser task once and run it again with new inputs. Local only.",
   "minimum_chrome_version": "125",
   "icons": {
