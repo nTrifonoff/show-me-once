@@ -1,7 +1,7 @@
 # M5 — Product polish and release
 
 M5 turns the accepted M0–M4 implementation into the submission. Checkpoints: M5.1 UX polish, M5.2 installation
-and CI (this document so far), M5.3 hosting and samples, M5.4 final acceptance and release, M5.5 submission
+and CI, M5.3 hosting and samples (this document, last section), M5.4 final acceptance and release, M5.5 submission
 materials. No recording, export or run format, bridge protocol, replay behaviour or target resolution changed in
 M5.1 or M5.2.
 
@@ -399,3 +399,154 @@ A fresh checkout then had LF in all text files, renormalizing changed nothing, a
   browser tests use.
 - The notices list is limited to bundled packages; build tools (Vite, fflate, TypeScript, …) are not distributed.
 - Registrations made before M5.2 name `dist/mcp-server/index.js` and must be added again.
+
+## M5.3 — Hosted viewer (Vercel) and samples
+
+Satisfies the assignment's hosted static viewer. Owner decision (ADR-025, superseding the GitHub Pages hosting of
+ADR-006): Vercel Hobby, the GitHub repository stays private, no GitHub Pro, no Vercel Pro, no custom domain. No
+recording, export, run, bridge or replay contract changed. **Implemented and validated locally; not deployed.** No
+Vercel project exists yet.
+
+### CI test-harness corrections (first CI run 49112089190)
+
+The first CI run failed 4 of 104 browser tests; none was a product defect. No production code changed.
+
+| Failure | Cause | Correction |
+|---|---|---|
+| 3 distribution tests | `Expand-Archive` failed. **Confirmed:** the extraction passes on the runner after the fix (run 49115561612). **Hypothesis, not reproduced** (no PowerShell 7 on the development machine): the runner starts the suite from PowerShell 7, whose `PSModulePath` made Windows PowerShell 5.1 load PowerShell 7's `Archive` module, which the runner's error path names. | The test starts the independent extractor without `PSModulePath`. The extractor and assertions are unchanged. |
+| Burst screenshot test | The test slept between clicks and assumed the second capture was within the 550 ms limit; a slow runner exceeded it. The limiter is correct. | The test freezes the worker's `Date.now` (0 ms apart: rate limited), advances it past the limit (allowed again) and waits for each capture decision. |
+| Two spike cancellation tests (one failed in run 49115561612, `cdp-spike.spec.ts` "cancel while waiting"; its twin "closing the tab while running" had the same assumption) | Both slept 300 ms and assumed the run was waiting for its target; on the runner the cancel arrived during startup (`stepIndex: -1`). | The spike worker (spike build only) runs with a recording transport and answers a `progress` message with the debugger commands the active run has sent. The tests wait for `Runtime.callFunctionOn`, the first query of step 0's target resolution, before cancelling or closing the tab. Two more tests that slept for a phase now wait for their phase the same way (a press in flight; the session held while the target is awaited). Assertions are unchanged. |
+
+With the attach step deliberately delayed by 1.5 s (a temporary change), the old tests reproduced `stepIndex: -1` and
+the new ones passed. The spike code is absent from the production bundle.
+
+### Public viewer and private repository
+
+| | Public viewer | Private repository |
+|---|---|---|
+| What | The static files in `dist/viewer`: `index.html`, `favicon.svg`, one script, one stylesheet and, from M5.4, five sample downloads | All source, history, documentation, the extension, the MCP server and the distribution |
+| Who can open it | Anyone with the link: no login, no extension, no backend, incognito works | The owner; the evaluator receives access separately |
+| Data | Files the user chooses are read and checked in the browser only; nothing is uploaded and no recording is ever fetched (`connect-src 'none'`) | Not served |
+
+Vercel's GitHub integration reads the private repository to build; it publishes only the output folder. Source files,
+the extension build, the MCP server and the distribution ZIP are not in the output and are never served.
+
+### What changed
+
+- `package.json`: `build:viewer` (the existing `vite build --config vite.viewer.config.ts`, nothing else) and
+  `check:viewer`. `build`, `build:spike` and `package` are unchanged.
+- `vercel.json` (all deployment settings are in this file): `framework: vite`; an install command that prints Node and
+  pnpm versions, stops unless Node is 22 and pnpm equals `packageManager` (12.29.0), then runs
+  `pnpm install --frozen-lockfile`; `buildCommand: pnpm build:viewer`; `outputDirectory: dist/viewer`; headers.
+  No rewrites, redirects, functions, routes, environment or analytics settings.
+- Headers on every path: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Content-Security-Policy: frame-ancestors 'none'`, `Permissions-Policy` (camera, microphone, geolocation, payment,
+  USB off), `Cross-Origin-Opener-Policy: same-origin`. The page keeps its own meta CSP (`default-src 'none'`,
+  `script-src 'self'`, `style-src 'self'`, `img-src 'self' blob:`, `connect-src 'none'`, `base-uri 'none'`,
+  `form-action 'none'`); no directive is in both policies. Vercel adds HSTS itself.
+- `vite.viewer.config.ts`: `assetsInlineLimit: 0`, so a sample is never inlined into the script.
+- Viewer empty state: an example-download section (`SampleDownloads.tsx`) from a fixed catalogue
+  (`sample-catalogue.ts`). `sample-files.ts` finds the files in `apps/viewer/samples/` at build time
+  (`import.meta.glob` with `?url`); `samples.ts` keeps only catalogue entries whose file exists. With no files the
+  section is not rendered, so there is no broken link. A link is an ordinary `<a href download>` to a separate static
+  file: nothing is fetched by script and `connect-src` is untouched.
+- `scripts/viewer-site.ts` and `scripts/check-viewer-site.ts` (`pnpm check:viewer`, also a CI step after `pnpm build`):
+  see "Only the viewer is served".
+
+### Exact Vercel dashboard settings (owner)
+
+Do **not** click Deploy until `vercel.json` is on `main` (the first deployment of a project is always a production
+deployment; without the file Vercel's Vite defaults would publish `dist/`, which holds the extension, the MCP server
+and the distribution). Import or re-import the repository, then:
+
+| Setting | Value |
+|---|---|
+| Team / plan | Trifonoff, Hobby |
+| Project name | `show-me-once` |
+| Git repository / Production Branch | `nTrifonoff/show-me-once` (private) / `main` |
+| Root Directory | `./` (the repository root; not `apps/viewer`: `vite` and the Vite config are at the root) |
+| Application Preset | Vite |
+| Build Command, Output Directory, Install Command overrides | **All off**: `vercel.json` provides them |
+| Environment Variables (all environments) | `ENABLE_EXPERIMENTAL_COREPACK` = `1` (the only variable; lets Vercel use the pnpm version from `packageManager`) |
+| Node.js Version (Settings, Build and Deployment, after the project exists) | `22.x` |
+| Deployment Protection (Settings) | Vercel Authentication must not block the production URL: see "Production protection check" |
+| Web Analytics, Speed Insights, Observability | Not enabled |
+| Vercel Toolbar | Off for production |
+| Git, pull request comments | Off |
+| Domains | Only the generated `*.vercel.app` domain |
+
+If the first build uses another Node.js version, set Node.js Version to `22.x` and redeploy.
+
+### Node and pnpm verification (after the first deployment)
+
+The install command makes the versions visible and enforced: the build log starts with the Node version and the pnpm
+version, and the build fails unless Node is 22.x and pnpm is exactly 12.29.0. Check in the log: both lines, the
+frozen-lockfile install, `pnpm build:viewer`, and that only `dist/viewer` is the output. Not verified before
+deployment: Vercel's Corepack is documented as experimental, its documentation example uses pnpm 7.5.1, and older
+bundled Corepack versions have failed to verify newer pnpm releases. If the build fails at the version check or at
+Corepack, report the log; the documented alternatives are a newer pnpm-compatible Corepack setting or an install
+command that runs `npx pnpm@12.29.0 install --frozen-lockfile` (pinned, still not unpinned), chosen then, not now.
+
+### Production protection check (incognito)
+
+New Vercel projects start with Vercel Authentication, and the documentation is inconsistent about whether the
+generated production URL is covered. After the first deployment: open the production URL in an incognito window
+with no Vercel or GitHub session. It must show the viewer, not a Vercel login. If it asks for a login, turn Vercel
+Authentication off in Settings, Deployment Protection. Preview URLs of non-production deployments may stay protected;
+the submitted link is the production URL.
+
+### Only the viewer is served
+
+Vercel publishes exactly the output folder. `pnpm check:viewer` (after `pnpm build:viewer` or `pnpm build`) fails on
+any file other than `index.html`, `favicon.svg`, `assets/<name>.js|css` and `assets/<approved-sample>-<hash>.json`
+(so source maps, extension and server builds, the distribution ZIP, fixtures and an unapproved sample all fail), and on
+text that only a development build or a leak would contain: source map references, spike and fixture code, pairing
+tokens, extension ids, local user paths and this machine's home folder, repository path and Git identity. It does not
+scan for general secrets or personal data, and it cannot find personal data in a screenshot. After deployment, verify
+from outside: the page and its assets load; `/package.json`, `/vercel.json`, `/apps/viewer/src/App.tsx`,
+`/dist/package/show-me-once-0.1.0.zip`, `/extension/manifest.json` and a `.map` file of the script all return 404;
+`curl -I` on the page shows the five headers.
+
+### Samples
+
+Five fixed files in `apps/viewer/samples/`, generated manually from real websites with the final release build in M5.4
+(clean Chrome profile, M5.1 rule): `pizza-order-recording.json`, `pizza-order-run.json` (completed),
+`todomvc-recording.json`, `todomvc-run-stopped.json` (stopped, `ambiguous_target`) and `wikipedia-search-run.json`
+(completed). None exists yet: no export was fabricated and no earlier development or HTTPBin export is published
+(those show an IP address, or were made before the privacy corrections). `scripts/sample-check.test.ts` checks every
+file present against the catalogue: approved name, the export parser, expected kind, expected run status and stop
+reason, every step of a completed run passed, the size limit, and no IPv4 address, local path or e-mail address in the
+record. Automated checks do not replace looking at each screenshot: every screenshot of every sample is inspected by
+hand before the file is committed. Downloading a real sample in a browser and opening it in the viewer is M5.4
+acceptance.
+
+### Deployment matches a validated commit
+
+Vercel's GitHub integration deploys every push to `main` and, as documented, does not wait for GitHub Actions. Nothing
+here gates it (no tokens, no deployment from Actions, no branch protection on a private repository without GitHub
+Pro). The submitted deployment is tied to a validated commit by checking, for the final commit `X`:
+
+1. The CI run for `X` on `main` is green (all gates and the browser suite).
+2. The Vercel production deployment's source commit is `X` (project Overview or the deployment's details in the
+   dashboard; the dashboard layout was not verified).
+3. `X` is recorded here with the CI run URL and the production URL.
+
+If a later push breaks CI, promote or roll back to the deployment of the last green commit; do not submit a URL whose
+commit has no green run. The viewer shows no build identifier.
+
+### Evidence (local, 2026-12-13)
+
+See PROJECT_STATUS.md, "Last verification results", for commands and outcomes. Remote CI evidence for the
+test-harness fixes is recorded there separately.
+
+### Limitations
+
+- Not deployed: Vercel's build environment (Node selection, Corepack with pnpm 12.29.0, the headers, the production
+  protection behaviour, the 404s) is unverified until the first deployment.
+- Hobby terms: Vercel's terms limit the Hobby plan to "personal or non-commercial use" and allow removal of Hobby
+  deployments without notice. Whether a hiring-assignment demo is within them is the owner's decision. The viewer is
+  plain static files and can be hosted elsewhere.
+- Private repository on Hobby: the owner's import screen accepted it; the documentation read did not state it.
+- Vercel runs preview deployments for other branches and pull requests unless disabled; none is configured.
+- Sample screenshots: masking is pattern-based (SECURITY.md); manual inspection is the control.
+- Deployment verification against the final commit is a manual check by design.

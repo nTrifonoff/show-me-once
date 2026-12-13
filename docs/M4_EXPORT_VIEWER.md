@@ -119,12 +119,12 @@ statuses, input links and the screenshot to show (pure, unit-tested); `Viewer.ts
 ### Static hosting and CSP
 
 `pnpm build` writes `dist/viewer` (`vite.viewer.config.ts`, `base: "./"`): `index.html`, `favicon.svg` and hashed
-assets with relative paths, so it works from any directory, including a GitHub Pages project subpath (the browser
+assets with relative paths, so it works from any directory, including a project subpath (the browser
 tests serve it under `/viewer/`). The built page carries a CSP meta tag: `default-src 'none'; script-src 'self';
 style-src 'self'; img-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'`. Highlight
 positions are set through React style properties (CSSOM), which the policy allows; Zod runs in `jitless` mode so its
 eval probe does not trigger the policy. The development server (`vite --config vite.viewer.config.ts`) runs without
-the CSP. Not deployed yet.
+the CSP. Hosting: Vercel, see [M5_RELEASE.md](M5_RELEASE.md#m53--hosted-viewer-vercel-and-samples) (not deployed as of M5.3 implementation).
 
 ## Security and privacy
 
@@ -150,7 +150,7 @@ the CSP. Not deployed yet.
   screenshots taken too close together are `superseded`.
 - Dates are shown in the viewer's local time zone.
 - Screenshots taken before the correction pass (IP address and credential masking) are not covered retroactively.
-- Verified in Chromium (Playwright) and installed Chrome on Windows only; not yet deployed to a static host.
+- Verified in Chromium (Playwright) and installed Chrome on Windows only; not yet checked on the deployed static host (M5.3).
 
 ## Acceptance evidence
 
