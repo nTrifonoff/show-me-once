@@ -1,114 +1,16 @@
-import type {
-  EndReason,
-  InputDefinition,
-  OmissionReason,
-  Step,
-  UnsupportedReason,
-} from "@show-me-once/shared";
+import type { EndReason, Step } from "@show-me-once/shared";
 import type { NoticeCode } from "../recording/messages.js";
 
 /** User-facing wording. Kept in one place so the panel reads consistently. */
 
-const quoted = (name: string): string =>
-  name === "" ? "unnamed" : `“${name}”`;
-
-const roleNoun: Record<string, string> = {
-  button: "button",
-  link: "link",
-  tab: "tab",
-  menuitem: "menu item",
-  option: "option",
-  checkbox: "checkbox",
-  radio: "option",
-  switch: "switch",
-};
-
-/** Shows `{{in_…}}` references to typed values as the input's label. */
-export function withInputLabels(
-  text: string,
-  inputs: readonly InputDefinition[],
-): string {
-  return text.replace(
-    /\{\{(in_[A-Za-z0-9-]{8,40})\}\}/g,
-    (_match, id: string) =>
-      `‹${inputs.find((input) => input.id === id)?.label ?? "typed text"}›`,
-  );
-}
-
-export function describeStep(
-  step: Step,
-  inputs: readonly InputDefinition[],
-): string {
-  return withInputLabels(describeAction(step, inputs), inputs);
-}
-
-function describeAction(
-  step: Step,
-  inputs: readonly InputDefinition[],
-): string {
-  const { action } = step;
-  switch (action.type) {
-    case "click":
-      return `Click ${roleNoun[action.target.role] ?? "element"} ${quoted(action.target.name)}`;
-    case "fill": {
-      const input = inputs.find((candidate) => candidate.id === action.inputId);
-      return `Type ${input === undefined ? "text" : `“${input.label}”`} into ${quoted(action.target.name)}`;
-    }
-    case "select":
-      return `Select “${action.option.label}” in ${quoted(action.target.name)}`;
-    case "check":
-      if (action.control === "radio")
-        return `Choose ${quoted(action.target.name)}`;
-      return `${action.checked ? "Check" : "Uncheck"} ${quoted(action.target.name)}`;
-    case "press":
-      return `Press Enter in ${quoted(action.target.name)}`;
-    case "navigate":
-      return `Go to ${shortUrl(action.url)}`;
-    case "unsupported":
-      return action.label === null
-        ? unsupportedText[action.reason]
-        : `${unsupportedText[action.reason]}: “${action.label}”`;
-  }
-}
-
-export const unsupportedText: Record<UnsupportedReason, string> = {
-  sensitive_field: "Sensitive field (not recorded)",
-  frame: "Interaction inside an embedded frame",
-  shadow_dom: "Interaction inside a web component",
-  rich_text: "Rich-text editing",
-  file_input: "File upload",
-  unsupported_control: "Unsupported control",
-  multi_select: "Multi-select list",
-  double_click: "Double-click",
-  new_tab: "A new tab was opened",
-  history_navigation: "Back/forward navigation",
-  unrecordable_page: "A page that cannot be recorded",
-  unsafe_navigation_url: "Navigation to a URL that cannot be stored safely",
-  unsupported_key: "Key not supported",
-};
-
-export const omissionText: Record<OmissionReason, string> = {
-  capture_failed: "Screenshot could not be taken",
-  rate_limited: "No screenshot: steps were too close together",
-  superseded:
-    "No screenshot: the page did not settle before the next step or page load",
-  tab_not_visible: "No screenshot: the tab was not in front",
-  page_changed: "No screenshot: the page changed while capturing",
-  scan_incomplete:
-    "No screenshot: the page could not be checked for sensitive content",
-  viewport_mismatch: "No screenshot: unexpected page size",
-  sanitize_failed: "No screenshot: redaction failed",
-  storage_failed: "No screenshot: it could not be saved",
-  sensitive_step: "No screenshot (sensitive)",
-  not_applicable: "No screenshot",
-  privacy_context_unavailable:
-    "No screenshot: a sensitive value typed on an earlier page cannot be checked here",
-  storage_limit:
-    "No screenshot: this run's screenshot storage limit was reached",
-  run_cancelled: "No screenshot: the run was stopped",
-  session_ended: "No screenshot: the tab or its connection had ended",
-  page_unresponsive: "No screenshot: the page was not responding",
-};
+// Step and screenshot wording is shared with the viewer.
+export {
+  describeStep,
+  omissionText,
+  shortUrl,
+  unsupportedText,
+  withInputLabels,
+} from "@show-me-once/shared";
 
 export const endText: Record<EndReason, string> = {
   stopped: "Stopped",
@@ -148,15 +50,6 @@ export const errorNotices = new Set<NoticeCode>([
   "delete_failed",
   "step_limit",
 ]);
-
-export function shortUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`;
-  } catch {
-    return url;
-  }
-}
 
 /** Steps where replay will stop because the interaction cannot be replayed. */
 export const isMarker = (step: Step): boolean =>
