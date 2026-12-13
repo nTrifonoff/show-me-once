@@ -53,6 +53,24 @@ function listFiles(directory: string, prefix = ""): string[] {
   );
 }
 
+/**
+ * The environment without PSModulePath. When this suite is started from PowerShell 7 (the default
+ * shell of GitHub's Windows runners), the variable lists PowerShell 7's module folders first, and
+ * Windows PowerShell 5.1 then loads PowerShell 7's incompatible Microsoft.PowerShell.Archive
+ * module (CI run 49112089190: "Cannot find an overload for ExtractToDirectory"). Without the
+ * variable, Windows PowerShell uses its own modules, as it does for a user at a normal prompt.
+ * The extractor itself is unchanged.
+ */
+function withoutPowerShellModulePath(
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(environment).filter(
+      ([key]) => key.toLowerCase() !== "psmodulepath",
+    ),
+  );
+}
+
 const test = base.extend<object, { distribution: Distribution }>({
   distribution: [
     // eslint-disable-next-line no-empty-pattern -- Playwright requires an object pattern
@@ -68,7 +86,7 @@ const test = base.extend<object, { distribution: Distribution }>({
         ],
         {
           env: {
-            ...process.env,
+            ...withoutPowerShellModulePath(process.env),
             SMO_ARCHIVE: archive,
             SMO_DESTINATION: parent,
           },
