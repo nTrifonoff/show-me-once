@@ -702,18 +702,46 @@ test("a page that keeps moving: explicit omission, or a capture with nothing sen
 });
 
 test("screenshot omissions are explicit: burst, background tab", async ({
+  context,
   recorder,
 }) => {
+  // The 550 ms capture limit is measured with the worker's Date.now. A slow machine can take
+  // longer than that between two clicks (CI run 49112089190), so the test controls that clock:
+  // frozen, two captures are 0 ms apart however slow the machine is; advanced past the limit, the
+  // next one is allowed again. Nothing in the extension changes. The state is awaited, not slept.
+  const worker = context.serviceWorkers()[0];
+  if (worker === undefined) throw new Error("the extension worker is missing");
+  await worker.evaluate(() => {
+    const clock = { now: Date.now() };
+    (globalThis as unknown as { testClock: typeof clock }).testClock = clock;
+    Date.now = () => clock.now;
+  });
+  const advanceClock = (ms: number): Promise<void> =>
+    worker.evaluate((delta) => {
+      (globalThis as unknown as { testClock: { now: number } }).testClock.now +=
+        delta;
+    }, ms);
+  // A step has its capture decision once it is no longer the "superseded" placeholder.
+  const decided = (index: number) =>
+    recorder.waitFor((s) => {
+      const screenshot = s.steps?.[index]?.screenshot;
+      return (
+        screenshot !== undefined &&
+        (screenshot.status === "captured" || screenshot.reason !== "superseded")
+      );
+    });
+
   const { tabId, page } = await recorder.open();
   await page.bringToFront();
   await recorder.start(tabId);
   await page.locator("#toggle").click();
-  await page.waitForTimeout(250); // first capture done; the next one is within 550 ms
+  await decided(0); // captured: no capture came before it
   await page.getByText("Bacon").click();
-  await page.waitForTimeout(900);
+  await decided(1); // 0 ms after the first capture: rate limited
+  await advanceClock(1000); // beyond the limit: allowed again, so only the visibility check remains
   await recorder.panel.bringToFront();
   await page.getByText("Courier").click();
-  await page.waitForTimeout(900);
+  await decided(2);
   const state = await recorder.stop();
   expect(state.steps?.map((step) => step.screenshot.reason)).toEqual([
     undefined, // captured
