@@ -1,4 +1,73 @@
 # Security requirements
+
+## Reviewer summary
+
+This summarizes the privacy model as implemented. The sections below are the detailed requirements and record how each
+was met; where they differ in detail, they are authoritative.
+
+**Input definitions, not input values.** A recording stores what each text input is (id, name, label, whether it is
+multi-line, a length limit), never what was typed. The schema has no field for a value, and an input has no "example"
+or default. Values are supplied when a run starts, through the side panel's run form or the arguments of an MCP tool
+call. They are held in the service worker's memory for that one run, used to type, to find elements whose text depends
+on them and to verify results, and then cleared. They are not stored in run history, `chrome.storage`, logs, MCP
+results or exports. While recording, typed values exist only in memory, to keep them out of everything that is saved
+(for example a search term that comes back in a page title, a URL or a screenshot).
+
+Consequently an export, and the viewer that shows it, display parameter definitions, the highlighted target and each
+step's verification outcome, not the values a run used. This trades some historical debugging detail for a smaller
+privacy surface. It is a conservative design decision of this project: the assignment requires that passwords and
+secrets are never recorded, saved, exported, shown in a screenshot or returned to an agent, and does not itself require
+every ordinary text value to be withheld.
+
+**Sensitive fields and secrets.** Password fields, fields with sensitive `autocomplete` tokens or sensitive words in
+their id, name, label or placeholder, and fields the page marks as masked (`data-private`, `.fs-mask`) become markers
+with no label, fingerprint or screenshot. Replay stops at a marker before sending any input. After a sensitive value
+was typed, the recording stops (`privacy_stop`) as soon as another document loads, so a task that starts with a login
+must be recorded from after the login. All persisted text is screened for secret patterns (prefixed API keys, JWTs, PEM
+blocks, Luhn-valid card numbers, high-entropy tokens) and the schemas reject text that matches.
+
+**Screenshots.** A screenshot is stored only if every check passes: the redaction scan finished within its bounds, the
+tab was the active tab of a focused window, the layout and the document did not change between measuring and capturing,
+and the image size matches the viewport. Otherwise the step records an explicit omission reason (for example
+`scan_incomplete`, `page_changed`, `tab_not_visible`, `sensitive_step`). Opaque boxes cover editable fields, sensitive and
+masked elements, frames, canvas, video, embeds, images of 32 px or more, text that matches a secret pattern, IP addresses,
+credential-bearing text (such as `Bearer …` and values after `Authorization`, `Cookie` or `password`), and text that
+repeats a typed or run value. The image is re-encoded as WebP and only then stored; the raw capture is never stored, logged
+or sent to the panel. Run screenshots go through the same sanitizer.
+
+**What this does not guarantee.**
+
+- Detection is pattern-based. Secrets and personal data in ordinary page text that match no pattern can remain visible:
+  names, e-mail and postal addresses, account numbers, a credential whose name and value sit in separate elements, text
+  inside small images, and echoes of a typed value that were transformed (truncated, reformatted, translated).
+- Literal-value masking is not semantic anonymization. Hiding the exact text a user typed does not hide what the
+  surrounding page reveals about it. In the Wikipedia sample, the search term's literal text is masked, but an
+  autocomplete thumbnail, suggestion suffixes or the article that follows can still identify the term.
+- Screenshots stored before a masking rule existed are exported as they were stored, not re-redacted.
+- Do not record on pages that show confidential information, and inspect an export before sharing it. The panel and the
+  viewer say "recognized sensitive text", not "all sensitive content".
+
+**Local MCP bridge.** The MCP server and the extension talk over a WebSocket on `127.0.0.1:47615` (loopback only). The
+extension generates a pairing token. The server proves it knows the token, and so does the extension, with a mutual
+HMAC-SHA256 challenge-response that never sends the token; the extension origin is checked as well. The token is
+deliberately visible in the setup command, in the shell history and in the MCP client's configuration (`~/.claude.json`,
+`claude_desktop_config.json`): do not share it, and use **Reset pairing…** to replace it. Pairing and permission are
+separate. A paired server can run recordings only while the user has turned on **Allow agent runs** (off by default,
+checked on every call). Turning it off, or resetting pairing, cancels an active agent run.
+
+Limits of this transport: the handshake authenticates the server but frames are not encrypted or individually
+authenticated, and software already running as the same user is outside the threat model. The port is fixed, so only one
+server can connect. Recording names and input labels are shown to the agent as tool metadata and are user-chosen text, so
+they can influence an agent (a residual prompt-injection risk); page content, screenshots and run values never reach it.
+Results are an allowlist of ids, counts, status and reason codes.
+
+**Permissions.** `debugger` (replay input), `scripting` and `<all_urls>` (the recording content script on any site),
+`sidePanel`, `storage`, `alarms` and `webNavigation`. `webNavigation` adds Chrome's "Read your browsing history" install
+warning; the extension uses one event from it, only for the recorded tab, to tell a page-opened tab from one the user
+opened. The hosted viewer reads a chosen file in the browser, never uploads it, and has no network access.
+
+## Requirements and implementation notes
+
 Treat page content, imported files and MCP messages as untrusted. Do not capture passwords, OTPs, payment credentials, tokens or known sensitive fields. Block sensitive workflows before persistence; do not capture raw keystrokes globally. Do not persist input values; sanitize URLs, labels, attributes, errors and logs. Fixed option values also require screening.
 Screenshots: redact sensitive regions and entered values before persistence/export; suppress capture when safe redaction cannot be established. Never persist raw capture. Avoid authenticated/sensitive sites in demos. Arbitrary secrets in images or page content cannot be reliably detected; document residual risk and conservative exclusions rather than claim universal protection.
 Recording (M1, implemented): no typed value is stored, exported, logged or sent to the panel; every text field
