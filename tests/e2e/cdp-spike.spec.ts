@@ -103,6 +103,26 @@ async function saveEvidence(name: string, evidence: object): Promise<void> {
   );
 }
 
+/**
+ * Waits until the active run has sent `command` to the debugger (see the spike worker's
+ * "progress" message): the phase of the run itself, not a time. "Runtime.callFunctionOn" is the
+ * first query of a step's target resolution (the commands before it only attach, create the
+ * isolated world and install the helpers), so once it was sent the executor is in step 0.
+ */
+async function untilSent(harness: Harness, command: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const response = await harness.send({ type: "progress" });
+        return (
+          response.kind === "progress" && response.commands.includes(command)
+        );
+      },
+      { message: `the run never sent ${command}` },
+    )
+    .toBe(true);
+}
+
 async function expectDetached(harness: Harness, tabId: number): Promise<void> {
   expect(await harness.send({ type: "status", tabId })).toEqual({
     kind: "status",
@@ -579,7 +599,8 @@ test.describe("cancellation, timeouts, detachment and cleanup", () => {
   }) => {
     const { tabId, page } = await harness.open();
     const running = harness.run(tabId, "wait-for-cancel");
-    await page.waitForTimeout(300);
+    // The executor is waiting for a target that never appears.
+    await untilSent(harness, "Runtime.callFunctionOn");
     expect(
       await harness.send({ type: "run", tabId, scenarioId: "click-increment" }),
     ).toEqual({
@@ -612,8 +633,8 @@ test.describe("cancellation, timeouts, detachment and cleanup", () => {
       "freeze=3000&freezeOn=mousedown",
     );
     const running = harness.run(tabId, "cancel-during-press");
-    // The press reaches the page after ~0.2 s; its mousedown handler then blocks the renderer for 3 s.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    // The press is sent; its mousedown handler then blocks the renderer for 3 s, so it is in flight.
+    await untilSent(harness, "Input.dispatchMouseEvent:mousePressed");
     expect(await harness.send({ type: "cancel" })).toEqual({
       kind: "cancel_ack",
       hadActiveRun: true,
@@ -688,7 +709,7 @@ test.describe("cancellation, timeouts, detachment and cleanup", () => {
   }) => {
     const { tabId, page } = await harness.open();
     const running = harness.run(tabId, "wait-for-cancel");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await untilSent(harness, "Runtime.callFunctionOn");
     await page.close();
     const result = await running;
     await saveEvidence("tab-closed", { result });
@@ -761,7 +782,7 @@ test("Playwright and chrome.debugger coexist on the same tab", async ({
 }) => {
   const { tabId, page } = await harness.open("delay=1500");
   const running = harness.run(tabId, "delayed-target");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await untilSent(harness, "Runtime.callFunctionOn");
   // While the extension holds its session and waits for the target, Playwright drives the same tab.
   expect(await harness.send({ type: "status", tabId })).toEqual({
     kind: "status",
