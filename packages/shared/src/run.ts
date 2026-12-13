@@ -149,7 +149,8 @@ export const runStatuses = [
 export type RunStatus = (typeof runStatuses)[number];
 
 export const runStopSchema = z.strictObject({
-  /** -1: before the first step (opening the start page, foreground, attach). */
+  /** -1: outside the steps: before the first (start page, foreground, attach) or, when every step
+   *  passed, after the last (the final save failed, or the run was interrupted). */
   stepIndex: z.number().int().min(-1),
   reason: z.enum(stopReasons),
   dispatch: z.enum(dispatchStates),
@@ -210,7 +211,81 @@ export const runSchema = z
       fail("stopped run without a stop");
     if (run.stop !== null && run.stop.stepIndex >= run.steps.length)
       fail("stop outside the steps");
+    if (run.status !== "running") {
+      const problem = terminalInconsistency(
+        run.status,
+        run.start.status,
+        run.stop,
+        run.steps,
+      );
+      if (problem !== undefined) fail(problem);
+    }
   });
+
+/**
+ * Consistency of a finished run's evidence, as the run-state transitions produce it: steps run in
+ * order, so the steps before the stop passed, the stop step is the only stopped one and the steps
+ * after it never ran. A stop at -1 is either before the first step (no step ran) or, when every
+ * step had passed, after the last one (the completion could not be saved, or the extension stopped
+ * just then). Steps that never ran carry no timing, dispatch, candidates, verification or
+ * screenshot; a stopped step has no verification. The status follows the reason: "cancelled"
+ * exactly for cancellations, "interrupted" exactly for interruptions.
+ */
+function terminalInconsistency(
+  status: Exclude<RunStatus, "running">,
+  start: "pending" | "passed" | "stopped",
+  stop: RunStop | null,
+  steps: readonly RunStep[],
+): string | undefined {
+  if (start === "pending") return "finished run with a pending start";
+  for (const step of steps) {
+    if (
+      step.status === "not_run" &&
+      (step.startedMs !== null ||
+        step.endedMs !== null ||
+        step.dispatch !== "none" ||
+        step.resolution !== null ||
+        step.verification.length > 0 ||
+        step.screenshot.status !== "omitted")
+    )
+      return "evidence on a step that did not run";
+    if (
+      (step.status === "passed" || step.status === "stopped") &&
+      (step.startedMs === null || step.endedMs === null)
+    )
+      return "a step that ran without its timing";
+    if (step.status === "stopped" && step.verification.length > 0)
+      return "verification on a stopped step";
+  }
+  if (stop === null) return undefined; // completed: checked above
+  if ((status === "cancelled") !== (stop.reason === "cancelled"))
+    return "cancelled status and reason disagree";
+  if ((status === "interrupted") !== (stop.reason === "interrupted"))
+    return "interrupted status and reason disagree";
+  const statuses = steps.map((step) => step.status);
+  if (stop.stepIndex === -1) {
+    if (stop.dispatch !== "none") return "dispatch before or after the steps";
+    const noneRan = statuses.every((s) => s === "not_run");
+    const allPassed =
+      start === "passed" && statuses.every((s) => s === "passed");
+    return noneRan || allPassed
+      ? undefined
+      : "steps ran around a stop outside them";
+  }
+  if (start !== "passed") return "a step stopped without a passed start";
+  const index = stop.stepIndex;
+  const ordered = statuses.every((s, i) =>
+    i < index
+      ? s === "passed"
+      : i === index
+        ? s === "stopped"
+        : s === "not_run",
+  );
+  if (!ordered) return "step outcomes disagree with the stop position";
+  if (steps[index]?.dispatch !== stop.dispatch)
+    return "stop dispatch differs from the stopped step";
+  return undefined;
+}
 export type Run = z.infer<typeof runSchema>;
 
 /** Validates untrusted data (storage, import). Unknown versions are rejected, not migrated. */

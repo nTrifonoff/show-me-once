@@ -124,6 +124,115 @@ describe("run state", () => {
   });
 });
 
+describe("every way a run ends gives consistent evidence", () => {
+  const passStep = (run: ReturnType<typeof fresh>, index: number) =>
+    applyRunEvent(
+      applyRunEvent(run, { type: "step_started", index, ms: 20 + index }),
+      {
+        type: "step_passed",
+        index,
+        ms: 30 + index,
+        dispatch: "dispatched",
+        resolution: { identity: 1, matches: 1 },
+        verification: [{ kind: "navigation" }],
+      },
+    );
+  const stop = (
+    run: ReturnType<typeof fresh>,
+    index: number,
+    reason:
+      | "cancelled"
+      | "checkpoint_failed"
+      | "start_page_unavailable"
+      | "target_not_found",
+    dispatch: "none" | "preparatory" = "none",
+  ) =>
+    applyRunEvent(run, {
+      type: "stopped",
+      index,
+      ms: 90,
+      status: reason === "cancelled" ? "cancelled" : "stopped",
+      reason,
+      dispatch,
+      detail: null,
+      resolution: null,
+      ...(index >= 0
+        ? {
+            screenshot: { status: "omitted", reason: "run_cancelled" } as const,
+          }
+        : {}),
+      now: new Date("2026-12-12T11:00:05.000Z"),
+    });
+  const started = () =>
+    applyRunEvent(fresh(), { type: "start_passed", ms: 10 });
+  const later = new Date("2026-12-12T11:00:09.000Z");
+
+  it.each([
+    ["cancelled before the start page", () => stop(fresh(), -1, "cancelled")],
+    [
+      "start page unavailable",
+      () => stop(fresh(), -1, "start_page_unavailable"),
+    ],
+    // The start_passed checkpoint is applied in memory, then its save fails.
+    [
+      "start saved late, then a checkpoint failure",
+      () => stop(started(), -1, "checkpoint_failed"),
+    ],
+    ["cancelled before step 1", () => stop(started(), 0, "cancelled")],
+    [
+      "target not found at step 2 after preparing",
+      () =>
+        stop(
+          applyRunEvent(passStep(started(), 0), {
+            type: "step_started",
+            index: 1,
+            ms: 40,
+          }),
+          1,
+          "target_not_found",
+          "preparatory",
+        ),
+    ],
+    // step_passed of step 1 applied, its save failed: the executor stops at the next step.
+    [
+      "checkpoint failure after a passed step",
+      () => stop(passStep(started(), 0), 1, "checkpoint_failed"),
+    ],
+    // Every step passed; the completion (or the last step's) save failed: index -1 after the last.
+    [
+      "checkpoint failure after the last step",
+      () =>
+        stop(
+          passStep(passStep(passStep(started(), 0), 1), 2),
+          -1,
+          "checkpoint_failed",
+        ),
+    ],
+    ["interrupted before the start", () => interruptRun(fresh(), later)],
+    [
+      "interrupted between steps",
+      () => interruptRun(passStep(started(), 0), later),
+    ],
+    [
+      "interrupted during a step",
+      () =>
+        interruptRun(
+          applyRunEvent(started(), { type: "step_started", index: 0, ms: 15 }),
+          later,
+        ),
+    ],
+    [
+      "interrupted after every step passed",
+      () =>
+        interruptRun(passStep(passStep(passStep(started(), 0), 1), 2), later),
+    ],
+  ])("%s", (_name, make) => {
+    const run = make();
+    expect(run.status).not.toBe("running");
+    expect(runSchema.safeParse(run).success).toBe(true);
+  });
+});
+
 describe("saving the final state", () => {
   it("does not save again when the last state is saved", async () => {
     let calls = 0;
