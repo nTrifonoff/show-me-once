@@ -33,7 +33,7 @@ that fail are counted and not shown.
   `{status: "omitted", reason}`. Reasons: `capture_failed`, `rate_limited`, `superseded`, `tab_not_visible`,
   `page_changed`, `scan_incomplete`, `viewport_mismatch`, `sanitize_failed`, `storage_failed`, `sensitive_step`,
   `not_applicable`, `privacy_context_unavailable` (defensive: a sensitive value was typed on another page; normally the recording has already stopped); run screenshots only: `storage_limit`, and for the step a run stopped at
-  `run_cancelled`, `session_ended`, `page_unresponsive`. Image bytes live in the IndexedDB `screenshots` store, keyed by `assetId`; M4 export embeds them.
+  `run_cancelled`, `session_ended`, `page_unresponsive`. Image bytes live in the IndexedDB `screenshots` store, keyed by `assetId`; Export v1 embeds them.
 - URLs: `displayUrl` keeps origin, path and parameter *names*; a part (path segment, fragment-route segment, query
   value) that is exactly one typed value becomes `{{in_…}}`, one that contains typed text `[typed]`, and every
   other query value is blank (`destinationDisplay`, `packages/shared/src/destination.ts`). An executable `url` is the
@@ -109,13 +109,43 @@ Source of truth: `packages/shared/src/run.ts` (strict Zod objects; `parseRun` gi
   `in_flight_unknown`), `resolution {identity, matches}` (candidate counts only), `verification [{kind, inputId?}]`
   (`value`, `checked`, `selected`, `navigation`, `state`, `removed`, `text_appeared`, `field_cleared`,
   `already_in_state`), `screenshot` (same shape as recordings; assets in the `runScreenshots` store).
-- Stop: `{stepIndex (-1 = before the first step), reason, dispatch, detail}`; `detail` holds only a marker kind,
+- Stop: `{stepIndex, reason, dispatch, detail}`; `stepIndex` -1 means outside the steps: before the first one, or,
+  when every step passed, after the last one (the final save failed, or the run was interrupted after it); `detail` holds only a marker kind,
   candidate counts, the evidence kind or the URL component that failed. Reasons are listed in `stopReasons`.
 - Contains no runtime input values and no page-derived text from the run: no URLs, titles, labels or element text.
   Screenshots are redacted with the run's values treated as typed text.
 - Invariants checked by the schema: steps follow the recording; one running step at most; terminal runs have an
   end time and no unfinished steps; a completed run has every step passed and no stop; any other terminal run has
   a stop.
+- Finished run consistency (`terminalInconsistency`, added in the M4 correction pass; same schema version):
+  - the start is not `pending`; `cancelled` status if and only if the reason is `cancelled`, `interrupted` status if
+    and only if the reason is `interrupted`;
+  - a `not_run` step has no timing, dispatch `none`, no resolution, no verification and no captured screenshot;
+    `passed` and `stopped` steps have both timings; a `stopped` step has no verification;
+  - stop at step k: the start passed, steps before k passed, step k is `stopped` with the stop's dispatch state,
+    steps after k are `not_run`;
+  - stop at -1: dispatch `none`, and either no step ran or the start and every step passed.
+
+  These are the states the run state machine produces (`run-state.test.ts` replays every way a run ends); a run that
+  contradicts them is rejected as `invalid` on read and in an export.
+
+## Export v1 (implemented in M4)
+
+Source of truth: `packages/shared/src/export.ts`; details, limits and validation in M4_EXPORT_VIEWER.md. One JSON
+file per export, versioned independently of the records it embeds:
+
+- Envelope: `format: "show-me-once/export"`, `schemaVersion: 1`, `exportedAt`, `exporter.extensionVersion`,
+  `content`, `assets`, `omittedAssets` (strict: unknown fields are rejected).
+- `content`: `{kind: "recording", recording: Recording v1}` or `{kind: "run", run: Run v1}` (finished runs only; the
+  run's recording snapshot makes it self-contained). Both are embedded unchanged and validated by their own schemas.
+- `assets [{assetId, mime: "image/webp", data}]`: base64 of the stored sanitized WebP; `omittedAssets [{assetId,
+  reason}]` with `not_found`, `unreadable` or `export_limit`. Every captured screenshot the content references
+  appears in exactly one of them.
+- Limits: file 72 MiB (UTF-8 bytes, as `File.size` counts them), image 600 KiB and 1280 × 4096 px, all images 48 MiB decoded, 600 images. Each image's WebP
+  container is walked chunk by chunk (one image chunk, VP8X canvas equal to it, no animation, chunks filling the
+  file) and must match the screenshot metadata (size, viewport aspect ratio, highlight inside the viewport).
+- `parseExport` returns `too_large`, `not_json`, `not_an_export`, `unsupported_version` (also for an embedded record
+  of another version), `invalid` or `invalid_image`; no migration code until a second version exists.
 
 ## Bridge protocol v2 (implemented in M3)
 

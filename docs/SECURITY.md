@@ -37,10 +37,17 @@ animation frames agreed (the layout was painted), and every frame from the captu
 the capture measured the same geometry, scroll and viewport in the same document; the image size matches the
 viewport. Opaque boxes
 (with padding) then cover every editable field whatever it contains, sensitive selects, masked elements, iframes,
-canvas, video, embeds and images ≥ 32 px, text matching secret patterns, and text containing a value typed
-earlier in the recording (substring for 3+ characters, whole token for shorter values). The image is downscaled, re-encoded as WebP and only then stored; the raw
-capture is never stored, logged or sent to the panel. Residual risk, not detected: secrets in ordinary page text
-that match no pattern, text inside images smaller than 32 px, transformed echoes of typed values (truncated,
+canvas, video, embeds and images ≥ 32 px, text matching secret patterns, IPv4 and IPv6 addresses and
+credential-bearing text (since the M4 correction pass: an authorization scheme with a credential such as
+`Bearer …`/`Basic …`, and the value after `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API key,
+auth/access/refresh/id token, client secret or password names in header, JSON or query form), and text containing a
+value typed earlier in the recording (substring for 3+ characters, whole token for shorter values). The image is downscaled, re-encoded as WebP and only then stored; the raw
+capture is never stored, logged or sent to the panel. Address and credential patterns apply to screenshots only
+(`findScreenshotTextSpans`); stored text and URLs keep the secret screening, where an address such as
+`http://127.0.0.1/` is legitimate. Pattern matching is per text node. Residual risk, not detected: secrets and
+personal data in ordinary page text that match no pattern (names, e-mail and postal addresses, account numbers), a
+credential name and value in separate elements when the value is not itself recognizable, addresses written in
+unusual forms (leading zeros, IPv6 with an embedded IPv4 part only partly covered), text inside images smaller than 32 px, transformed echoes of typed values (truncated,
 reformatted, translated), values typed into date/time/range/color controls or rich-text editors, content that
 changes without changing any measured geometry (for example new text inside an unchanged box). Do not record on pages
 showing confidential information.
@@ -69,5 +76,21 @@ storage still shows as running, never from another session.
 
 Bridge: loopback only, cryptographically random pairing token, exact approved extension origin, authenticate before accepting requests, no token in URLs/logs, validate messages, size/time bounds, reject unauthorized connections. Origin alone is insufficient; local malware is outside threat model. No remote endpoints.
 Agent runs (M3, see M3_MCP.md): pairing authenticates the server; the user's "Allow agent runs" switch (off by default) is checked for every call and turning it off cancels an active agent run. A run opens its own tab at the recording's start page (never another tab, no silent retargeting) through the same runner, gate and foreground contract as panel runs, visible and stoppable in the panel. Arguments are validated by the server before sending and again by the extension against the current recording; agent values follow the M2 run-value rules (memory only, never stored, logged or returned). Tool metadata contains only the recording name, input labels and names, step count and start origin; names and labels are untrusted and quoted as data, but may still influence an agent (residual prompt-injection risk through user-chosen text; no page content reaches the agent). Results are allowlisted on both sides: ids, counts, status, stop step, reason and dispatch codes, candidate counts.
-Viewer: validate schema/version/size, render text safely, raster-only embedded images, no external fetch or executable imported content.
+Exports and viewer (M4, see M4_EXPORT_VIEWER.md): an export holds only persisted data: records that never contained
+values and screenshots that already passed the fail-closed sanitizer; nothing is recaptured, and no redaction or
+verification rule is relaxed for exports. The pairing token, run values and page data outside the records are never
+read by the exporter. File names keep only ASCII letters, digits and hyphens of the recording name and fall back to
+`untitled` when it screens as secret-like. The viewer treats every file as untrusted: size, JSON, versions, strict
+schemas (including the secret-pattern screening of all text) and WebP container headers (bounds, dimensions equal to
+the metadata) are checked before anything is rendered or decoded; one failure rejects the whole file without echoing
+it. Imported text is rendered as React text only, never as HTML, link targets or image sources; images come only
+from Blob URLs the viewer creates from validated bytes. The built page's CSP forbids network access, inline and
+eval scripts, and images other than its own favicon and Blob URLs. WebP checks walk the whole container (one image chunk, canvas equal to it,
+no animation, chunks filling the file) but prove structure only, not that the pixel data decodes; a decoding failure
+is shown as an error. A run whose status, stop position and step outcomes contradict each other is rejected.
+Residual risk: as for screenshots generally, an export can show page content that no rule recognized as sensitive,
+and secret screening of text is pattern-based; the panel and viewer say "recognized sensitive text", not "all".
+Masking rules apply when a screenshot is taken: screenshots stored before a rule was added (for example the IP and
+credential masking) are exported unchanged, never re-redacted, rewritten or deleted; record again to get new ones.
+Inspect exports before sharing them.
 Test negative cases with fake secrets; inspect storage, export, logs, screenshots and MCP output. Never use real credentials in tests.
