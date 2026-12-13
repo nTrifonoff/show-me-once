@@ -353,9 +353,7 @@ test("side panel: record, review, name, save, reopen; nothing typed is stored", 
   await page.getByLabel("Customer name").pressSequentially("Grace Hopper");
   await page.getByText("Bacon").click();
   await expect(panel.getByText("Check “Bacon”")).toBeVisible();
-  await expect(
-    panel.getByText("Type “Customer name” into “Customer name”"),
-  ).toBeVisible();
+  await expect(panel.getByText("Fill in “Customer name”")).toBeVisible();
 
   await panel.getByRole("button", { name: "Stop" }).click();
   await expect(panel.getByText("Review recording")).toBeVisible();
@@ -370,8 +368,9 @@ test("side panel: record, review, name, save, reopen; nothing typed is stored", 
 
   await panel.reload();
   await panel.getByRole("button", { name: /Order with bacon/ }).click();
+  // The renamed input and the field it is typed into are named apart.
   await expect(
-    panel.getByText("Type “Full name” into “Customer name”"),
+    panel.getByText("Type ‹Full name› into “Customer name”"),
   ).toBeVisible();
   await expect(panel.getByText("Check “Bacon”")).toBeVisible();
 

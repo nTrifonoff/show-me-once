@@ -194,7 +194,7 @@ test("recording: exported as one file and shown in the standalone viewer", async
   await expect(page.getByTestId("run-status")).toHaveCount(0);
   await expect(timelineRows(page)).toHaveCount(steps);
   await expect(timelineRows(page).first()).toContainText(
-    "Type “Customer name” into “Customer name”",
+    "Fill in “Customer name”",
   );
   // Inputs are parameter definitions linked to their steps, never values.
   const inputs = page.getByTestId("inputs");

@@ -20,9 +20,9 @@ describe("timeline", () => {
       [2, "st_00000003", "recorded"],
     ]);
     expect(rows.map((row) => row.title)).toEqual([
-      "Type “Customer name” into “Customer name”",
+      "Fill in “Customer name”",
       "Select “Large” in “Size”",
-      "Click button “Place order”",
+      "Click the “Place order” button",
     ]);
   });
 

@@ -19,8 +19,37 @@ import type {
  * the same. Plain strings only: callers render them as text, never as markup.
  */
 
-const quoted = (name: string): string =>
-  name === "" ? "unnamed" : `“${name}”`;
+/**
+ * A page-derived name or label as people read it: trailing label punctuation ("Name:", "Email *")
+ * and whitespace removed. Display only: recorded names stay unchanged for target identity.
+ */
+export function displayName(text: string): string {
+  const trimmed = text.replace(/[\s:：*]+$/u, "").trim();
+  return trimmed === "" ? text.trim() : trimmed;
+}
+
+const sameName = (a: string, b: string): boolean =>
+  displayName(a).replace(/\s+/g, " ").toLowerCase() ===
+  displayName(b).replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * An input labelled like the field it is typed into ("Customer name" in “Customer name:”): its
+ * step is described as "Fill in" the field, so the input is shown separately where it matters.
+ */
+export const inputNamedAfterField = (
+  input: InputDefinition,
+  field: string,
+): boolean => field.trim() !== "" && sameName(input.label, field);
+
+/** An input as a parameter: ‹label›, never its id or a value. */
+const inputRef = (input: InputDefinition | undefined): string =>
+  `‹${input === undefined ? "typed text" : displayName(input.label)}›`;
+
+/** Page text in quotes. A text that is exactly one input reference reads as that input. */
+const quoted = (text: string): string =>
+  /^\{\{in_[A-Za-z0-9-]{8,40}\}\}$/.test(text)
+    ? text
+    : `“${displayName(text)}”`;
 
 const roleNoun: Record<string, string> = {
   button: "button",
@@ -31,17 +60,55 @@ const roleNoun: Record<string, string> = {
   checkbox: "checkbox",
   radio: "option",
   switch: "switch",
+  textbox: "field",
+  searchbox: "search field",
+  combobox: "field",
+  listbox: "list",
+  spinbutton: "field",
 };
 
-/** Shows `{{in_…}}` references to typed values as the input's label. */
+type Target = Exclude<
+  Step["action"],
+  { type: "navigate" } | { type: "unsupported" }
+>["target"];
+
+/**
+ * An element without an accessible name, described by where it is: the row or item it belongs to,
+ * else its section, else as unlabeled. Never invents a name.
+ */
+function unnamed(target: Target, noun: string): string {
+  const { container, section } = target.context;
+  if (container !== null && container.trim() !== "")
+    return `the ${noun} for ${quoted(container)}`;
+  if (section !== null && section.trim() !== "")
+    return `the ${noun} under ${quoted(section)}`;
+  return `an unlabeled ${noun}`;
+}
+
+/** “Submit order” button, or the button for …, or an unlabeled button. */
+function element(target: Target, fallbackNoun: string): string {
+  const noun = roleNoun[target.role] ?? fallbackNoun;
+  if (target.name.trim() === "") return unnamed(target, noun);
+  return roleNoun[target.role] === undefined
+    ? quoted(target.name)
+    : `the ${quoted(target.name)} ${noun}`;
+}
+
+/** A field or control by its name alone (“Size”), or by its place when it has none. */
+function named(target: Target, fallbackNoun: string): string {
+  if (target.name.trim() === "")
+    return unnamed(target, roleNoun[target.role] ?? fallbackNoun);
+  return quoted(target.name);
+}
+
+/** Shows `{{in_…}}` references to typed values as the input's label, never the reference. */
 export function withInputLabels(
   text: string,
   inputs: readonly InputDefinition[],
 ): string {
   return text.replace(
     /\{\{(in_[A-Za-z0-9-]{8,40})\}\}/g,
-    (_match, id: string) =>
-      `‹${inputs.find((input) => input.id === id)?.label ?? "typed text"}›`,
+    (_match, id: string) => inputRef(inputs.find((input) => input.id === id)),
   );
 }
 
@@ -59,19 +126,23 @@ function describeAction(
   const { action } = step;
   switch (action.type) {
     case "click":
-      return `Click ${roleNoun[action.target.role] ?? "element"} ${quoted(action.target.name)}`;
+      return `Click ${element(action.target, "element")}`;
     case "fill": {
       const input = inputs.find((candidate) => candidate.id === action.inputId);
-      return `Type ${input === undefined ? "text" : `“${input.label}”`} into ${quoted(action.target.name)}`;
+      const field = action.target.name;
+      // The input is named after its field: say it once. Otherwise both, kept apart.
+      if (input !== undefined && inputNamedAfterField(input, field))
+        return `Fill in ${quoted(field)}`;
+      return `Type ${inputRef(input)} into ${field.trim() === "" ? unnamed(action.target, roleNoun[action.target.role] ?? "field") : quoted(field)}`;
     }
     case "select":
-      return `Select “${action.option.label}” in ${quoted(action.target.name)}`;
+      return `Select “${displayName(action.option.label)}” in ${named(action.target, "list")}`;
     case "check":
       if (action.control === "radio")
-        return `Choose ${quoted(action.target.name)}`;
-      return `${action.checked ? "Check" : "Uncheck"} ${quoted(action.target.name)}`;
+        return `Choose ${named(action.target, "option")}`;
+      return `${action.checked ? "Check" : "Uncheck"} ${named(action.target, "checkbox")}`;
     case "press":
-      return `Press Enter in ${quoted(action.target.name)}`;
+      return `Press Enter in ${named(action.target, "field")}`;
     case "navigate":
       return `Go to ${shortUrl(action.url)}`;
     case "unsupported":
@@ -120,10 +191,17 @@ export const omissionText: Record<OmissionReason, string> = {
   page_unresponsive: "No screenshot: the page was not responding",
 };
 
+/** Host and path for display, with the path decoded so input references stay recognizable. */
 export function shortUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`;
+    let path = parsed.pathname === "/" ? "" : parsed.pathname;
+    try {
+      path = decodeURI(path);
+    } catch {
+      // Not decodable: shown as stored.
+    }
+    return `${parsed.host}${path}`;
   } catch {
     return url;
   }
