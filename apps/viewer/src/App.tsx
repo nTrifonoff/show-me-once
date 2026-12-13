@@ -1,5 +1,5 @@
 import { contentRecording } from "@show-me-once/shared";
-import { CircleExclamationPoint, Disc, FolderOpen } from "lucide-react";
+import { CircleExclamationPoint, FolderOpen } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   loadErrorText,
@@ -8,6 +8,7 @@ import {
   type LoadResult,
   type LoadedExport,
 } from "./load.js";
+import { BrandMark } from "./brand.js";
 import { Viewer } from "./Viewer.js";
 
 type ViewState =
@@ -50,6 +51,7 @@ export function App(): ReactNode {
     case "empty":
       body = (
         <section className="card empty">
+          <BrandMark size={40} />
           <h1 className="empty-title">Open an exported recording or run</h1>
           <p className="muted">
             Choose a <code>.json</code> file exported from the Show Me Once
@@ -87,12 +89,14 @@ export function App(): ReactNode {
     <div className="viewer">
       <header className="topbar">
         <span className="brand">
-          <Disc size={18} aria-hidden /> Show Me Once{" "}
-          <span className="muted">Viewer</span>
+          <BrandMark /> Show Me Once <span className="brand-sub">Viewer</span>
         </span>
         <div className="topbar-actions">
           {state.phase === "loaded" && (
-            <span className="muted small file-name">
+            <span
+              className="muted small file-name"
+              title={state.value.fileName}
+            >
               {state.value.fileName}
             </span>
           )}
@@ -134,7 +138,7 @@ function FilePicker({
         }}
       />
       <label htmlFor={id} className={primary ? "button primary" : "button"}>
-        <FolderOpen size={16} aria-hidden /> {label}
+        <FolderOpen size={16} aria-hidden /> <span>{label}</span>
       </label>
     </span>
   );

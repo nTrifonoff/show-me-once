@@ -2,16 +2,20 @@
 :root {
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
-  --text: #1f2328;
-  --muted: #5f6b7a;
-  --border: #d9dee5;
+  --text: #1b1f24;
+  --muted: #5b6573;
+  --border: #dde2e8;
+  --border-strong: #c3cad3;
   --surface: #ffffff;
-  --surface-alt: #f5f7fa;
+  --surface-alt: #f6f7f9;
   --accent: #2f5bd3;
-  --accent-soft: #e9effc;
+  --accent-hover: #264bb0;
+  --accent-soft: #ebf0fc;
+  --accent-border: #c6d4f5;
+  --accent-ink: #1d3f9a;
   --accent-text: #ffffff;
   --ok: #1a7f37;
-  --ok-bg: #e8f5ec;
+  --ok-bg: #eaf6ee;
   --danger: #c4314b;
   --warn-bg: #fff6e0;
   --warn-border: #f0d48a;
@@ -25,6 +29,10 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 24px;
+  color-scheme: light;
+}
+html,
+body {
   font: 14px/1.5 var(--font);
   color: var(--text);
   background: var(--surface-alt);
@@ -108,7 +116,13 @@ code {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
+}
+.brand-sub {
+  font-weight: 400;
+  color: var(--muted);
 }
 .topbar-actions {
   display: flex;
@@ -121,6 +135,16 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 40vw;
+}
+@media (max-width: 640px) {
+  .topbar {
+    padding: var(--space-2) var(--space-3);
+  }
+  /* The file name is in the browser's title and the summary names the recording. */
+  .file-name,
+  .brand-sub {
+    display: none;
+  }
 }
 .content {
   flex: 1;
@@ -166,8 +190,10 @@ code {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 12px;
-  border: 1px solid var(--border);
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  font-weight: 500;
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
@@ -183,7 +209,7 @@ code {
   color: var(--accent-text);
 }
 .button.primary:hover {
-  background: #264bb0;
+  background: var(--accent-hover);
 }
 .link-button {
   border: 0;
@@ -403,6 +429,9 @@ code {
 .row-stopped .row-meta {
   color: var(--danger);
 }
+.row-meta.warn {
+  color: var(--warn-text);
+}
 .row-not_run .row-title {
   color: var(--muted);
 }
@@ -531,19 +560,56 @@ code {
   flex-direction: column;
   gap: var(--space-2);
 }
+.shot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  max-width: 760px;
+  font-size: 12px;
+}
+.shot-tag {
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: #eceff3;
+  color: var(--muted);
+}
+.shot-run .shot-tag {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+/* Recorded evidence: grey top edge; run evidence: blue. */
 .shot-frame {
   position: relative;
   align-self: flex-start;
   max-width: 100%;
   border: 1px solid var(--border);
+  border-top: 3px solid var(--border-strong);
   border-radius: 4px;
   overflow: hidden;
   background: var(--surface-alt);
   line-height: 0;
 }
+.shot-run .shot-frame {
+  border-top-color: var(--accent);
+}
 .shot-frame img {
   display: block;
   max-width: 100%;
+  height: auto;
+}
+/* Zoomed views stay moderate: the region is upscaled from the stored image. */
+.shot-frame.focused {
+  width: 100%;
+  max-width: 760px;
+}
+.shot-frame.focused img {
+  position: absolute;
+  max-width: none;
   height: auto;
 }
 .shot-highlight {

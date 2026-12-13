@@ -145,14 +145,31 @@ async function recordOrderWithScreenshots(recorder: Recorder): Promise<string> {
 const timelineRows = (page: Page): Locator =>
   page.getByTestId("timeline").getByRole("button");
 
-/** The highlight lies where the recorded geometry says, scaled to the rendered image. */
+/**
+ * The highlight lies where the recorded geometry says, scaled to the rendered image. Holds for the
+ * zoomed view too: the image is then larger than its frame and only partly visible.
+ */
 async function expectHighlightAligned(
   page: Page,
   highlight: { x: number; y: number; width: number; height: number },
   viewport: { width: number; height: number },
 ): Promise<void> {
-  const image = await page.getByRole("figure").locator("img").boundingBox();
-  const box = await page.getByTestId("highlight").boundingBox();
+  await expectAligned(
+    page.getByRole("figure").locator("img"),
+    page.getByTestId("highlight"),
+    highlight,
+    viewport,
+  );
+}
+
+async function expectAligned(
+  imageLocator: Locator,
+  highlightLocator: Locator,
+  highlight: { x: number; y: number; width: number; height: number },
+  viewport: { width: number; height: number },
+): Promise<void> {
+  const image = await imageLocator.boundingBox();
+  const box = await highlightLocator.boundingBox();
   if (image === null || box === null) throw new Error("not rendered");
   const scaleX = image.width / viewport.width;
   const scaleY = image.height / viewport.height;
@@ -217,10 +234,54 @@ test("recording: exported as one file and shown in the standalone viewer", async
   await expect(page.getByRole("figure")).toContainText(
     "Recorded screenshot, taken when this step was recorded",
   );
-  for (const width of [1400, 700]) {
+  // Zoomed to the element by default; the whole highlight is inside the visible frame.
+  const frame = page.getByRole("figure").locator(".shot-frame");
+  await expect(frame).toHaveClass(/focused/);
+  for (const width of [1400, 700, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await expectHighlightAligned(page, first.highlight, first.viewport);
+    const frameBox = await frame.boundingBox();
+    const shown = await page.getByTestId("highlight").boundingBox();
+    if (frameBox === null || shown === null) throw new Error("not rendered");
+    expect(shown.x).toBeGreaterThanOrEqual(frameBox.x - 0.5);
+    expect(shown.y).toBeGreaterThanOrEqual(frameBox.y - 0.5);
+    expect(shown.x + shown.width).toBeLessThanOrEqual(
+      frameBox.x + frameBox.width + 0.5,
+    );
+    expect(shown.y + shown.height).toBeLessThanOrEqual(
+      frameBox.y + frameBox.height + 0.5,
+    );
   }
+  // Narrow screens: the header stays one line.
+  const topbar = await page.locator(".topbar").boundingBox();
+  const brand = await page.locator(".brand").boundingBox();
+  expect(topbar?.height).toBeLessThanOrEqual(64);
+  expect(brand?.height).toBeLessThanOrEqual(28);
+  // The full screenshot, still aligned; then back to the zoomed view.
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.getByRole("button", { name: "Full screenshot" }).click();
+  await expect(frame).not.toHaveClass(/focused/);
+  await expectHighlightAligned(page, first.highlight, first.viewport);
+  await page.getByRole("button", { name: "Zoom to element" }).click();
+  await expect(frame).toHaveClass(/focused/);
+
+  // The panel shows the same screenshot zoomed, aligned the same way, with the same switch.
+  const panelShot = panel.locator(".shot").first();
+  await expect(panelShot.locator(".shot-frame")).toHaveClass(/focused/);
+  await expectAligned(
+    panelShot.locator("img"),
+    panelShot.getByTestId("panel-highlight"),
+    first.highlight,
+    first.viewport,
+  );
+  await panelShot.getByRole("button", { name: "Full screenshot" }).click();
+  await expect(panelShot.locator(".shot-frame")).not.toHaveClass(/focused/);
+  await expectAligned(
+    panelShot.locator("img"),
+    panelShot.getByTestId("panel-highlight"),
+    first.highlight,
+    first.viewport,
+  );
   // Only the selected screenshot is decoded.
   await expect(page.locator("img")).toHaveCount(1);
 

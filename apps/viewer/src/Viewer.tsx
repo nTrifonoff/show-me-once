@@ -1,6 +1,7 @@
 import {
   contentRecording,
   dispatchText,
+  displayName,
   omissionText,
   runStatusText,
   stopDetailText,
@@ -67,6 +68,8 @@ export function Viewer({ loaded }: { loaded: LoadedExport }): ReactNode {
   const [source, setSource] = useState<ShotSource>(
     run === undefined ? "recording" : "run",
   );
+  // Zoomed or full screenshots: one choice for the whole timeline.
+  const [full, setFull] = useState(false);
   const row = selected === "start" ? undefined : rows[selected];
   return (
     <>
@@ -92,6 +95,8 @@ export function Viewer({ loaded }: { loaded: LoadedExport }): ReactNode {
             loaded={loaded}
             source={source}
             onSource={setSource}
+            full={full}
+            onFull={setFull}
           />
         )}
       </div>
@@ -329,10 +334,7 @@ function Timeline({
                   </span>
                   {row.title}
                 </span>
-                <span className="row-meta">
-                  {rowStatusText[row.status]}
-                  {row.marker ? " · cannot be replayed" : ""}
-                </span>
+                <RowMeta row={row} />
               </span>
               <span className="row-mark">
                 <StatusMark status={row.status} />
@@ -342,6 +344,23 @@ function Timeline({
         ))}
       </ol>
     </nav>
+  );
+}
+
+/** Passed and recorded rows carry no visible status text (the mark shows it); others say why. */
+function RowMeta({ row }: { row: StepRow }): ReactNode {
+  if (row.status === "passed" || row.status === "recorded") {
+    if (row.marker)
+      return <span className="row-meta warn">Cannot be replayed</span>;
+    return row.status === "passed" ? (
+      <span className="visually-hidden">{rowStatusText.passed}</span>
+    ) : null;
+  }
+  return (
+    <span className="row-meta">
+      {rowStatusText[row.status]}
+      {row.marker ? " · cannot be replayed" : ""}
+    </span>
   );
 }
 
@@ -383,7 +402,7 @@ function Inputs({
           {uses.map(({ input, typedIn, referencedIn }) => (
             <li key={input.id} className="input">
               <p>
-                <span className="strong">{input.label}</span>{" "}
+                <span className="strong">{displayName(input.label)}</span>{" "}
                 <code className="param">{input.name}</code>
               </p>
               <p className="muted small">
@@ -468,6 +487,8 @@ function StepDetail({
   loaded,
   source,
   onSource,
+  full,
+  onFull,
 }: {
   row: StepRow;
   total: number;
@@ -476,6 +497,8 @@ function StepDetail({
   loaded: LoadedExport;
   source: ShotSource;
   onSource: (source: ShotSource) => void;
+  full: boolean;
+  onFull: (full: boolean) => void;
 }): ReactNode {
   const { step, result } = row;
   const navigation = step.effects?.navigation;
@@ -519,7 +542,13 @@ function StepDetail({
           ))}
         </div>
       )}
-      <ShotArea row={row} source={source} loaded={loaded} />
+      <ShotArea
+        row={row}
+        source={source}
+        loaded={loaded}
+        full={full}
+        onFull={onFull}
+      />
       {result !== undefined && run !== undefined && (
         <RunEvidence result={result} run={run} index={row.index} />
       )}
@@ -530,8 +559,8 @@ function StepDetail({
         </Fact>
         {input !== undefined && (
           <Fact term="Input">
-            {input.label} <code className="param">{input.name}</code> · value
-            not stored
+            {displayName(input.label)}{" "}
+            <code className="param">{input.name}</code> · value not stored
           </Fact>
         )}
         {step.action.type === "select" && (
@@ -565,10 +594,14 @@ function ShotArea({
   row,
   source,
   loaded,
+  full,
+  onFull,
 }: {
   row: StepRow;
   source: ShotSource;
   loaded: LoadedExport;
+  full: boolean;
+  onFull: (full: boolean) => void;
 }): ReactNode {
   const view = shotView(row, source, loaded.omitted);
   const label =
@@ -605,6 +638,11 @@ function ShotArea({
           blob={blob}
           screenshot={view.screenshot}
           caption={view.caption}
+          source={
+            source === "run" && row.result !== undefined ? "run" : "recording"
+          }
+          full={full}
+          onFull={onFull}
         />
       );
     }
