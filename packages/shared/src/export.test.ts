@@ -102,41 +102,47 @@ describe("buildExport", () => {
     expect(result).toMatchObject({ embedded: 1, omitted: 3 });
   });
 
-  it("omits screenshots past the image budget instead of failing", async () => {
-    const recording = exampleRecording();
-    const template = recording.steps[0];
-    if (template === undefined) throw new Error("fixture");
-    const big = fakeWebp(640, 400, exportLimits.imageBytes - 64);
-    const count = Math.floor(exportLimits.totalImageBytes / big.length) + 2;
-    recording.steps = Array.from({ length: count }, (_, i) => ({
-      ...template,
-      id: `st_${String(i).padStart(8, "0")}`,
-      action:
-        i === 0
-          ? template.action
-          : { type: "unsupported", reason: "double_click", label: null },
-      screenshot: {
-        ...template.screenshot,
-        assetId: `sc_${String(i).padStart(8, "0")}`,
-      },
-    }));
-    const content: ExportContent = { kind: "recording", recording };
-    const images = Object.fromEntries(
-      referencedScreenshots(content).map((shot) => [
-        shot.assetId,
-        { mime: "image/webp", bytes: big },
-      ]),
-    );
-    const result = await buildExport(content, options(images));
-    if (!result.ok) throw new Error(result.error);
-    expect(result.embedded).toBe(count - 2);
-    const file = JSON.parse(result.text) as ExportFile;
-    expect(file.omittedAssets.map((asset) => asset.reason)).toEqual([
-      "export_limit",
-      "export_limit",
-    ]);
-    expect(parseExport(result.text).ok).toBe(true);
-  });
+  // Images past the 48 MiB export budget are encoded and parsed: 4.1–5.1 s on the development
+  // machine, so the 5 s default timed out intermittently.
+  it(
+    "omits screenshots past the image budget instead of failing",
+    { timeout: 15_000 },
+    async () => {
+      const recording = exampleRecording();
+      const template = recording.steps[0];
+      if (template === undefined) throw new Error("fixture");
+      const big = fakeWebp(640, 400, exportLimits.imageBytes - 64);
+      const count = Math.floor(exportLimits.totalImageBytes / big.length) + 2;
+      recording.steps = Array.from({ length: count }, (_, i) => ({
+        ...template,
+        id: `st_${String(i).padStart(8, "0")}`,
+        action:
+          i === 0
+            ? template.action
+            : { type: "unsupported", reason: "double_click", label: null },
+        screenshot: {
+          ...template.screenshot,
+          assetId: `sc_${String(i).padStart(8, "0")}`,
+        },
+      }));
+      const content: ExportContent = { kind: "recording", recording };
+      const images = Object.fromEntries(
+        referencedScreenshots(content).map((shot) => [
+          shot.assetId,
+          { mime: "image/webp", bytes: big },
+        ]),
+      );
+      const result = await buildExport(content, options(images));
+      if (!result.ok) throw new Error(result.error);
+      expect(result.embedded).toBe(count - 2);
+      const file = JSON.parse(result.text) as ExportFile;
+      expect(file.omittedAssets.map((asset) => asset.reason)).toEqual([
+        "export_limit",
+        "export_limit",
+      ]);
+      expect(parseExport(result.text).ok).toBe(true);
+    },
+  );
 
   it("refuses runs still in progress and invalid records", async () => {
     const run = exampleRun("stopped");
